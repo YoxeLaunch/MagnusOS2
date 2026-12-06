@@ -29,3 +29,20 @@ All notable architectural and functional changes to the **Presupuesto y Flujo �
   - Backend automated tests (`npm test`): **101/101 passed** (92 baseline regression tests + 9 Strategic Budget acceptance groups covering all 25 criteria, including exact `RD$28,215.70 - RD$20,500.00 = RD$7,715.70` MCAM proof, fund rollover without double counting, unbacked fund detection, and multi-tenant isolation).
   - Production build (`npm run build`): **Passed** (`CashFlow` chunk 28.89 kB gzip, `strategicBudgetApi` 0.99 kB gzip; zero new npm dependencies, zero new Docker containers).
   - Static XSS/DOM security scan: **Clean**.
+
+### Phase VI — Pre-Production Validation & Financial Integrity Certification (`7cd8e85`, `ee344bb`, `dc1f56d`)
+- **Implementation Audit Remediations (`7cd8e85`):**
+  - Fixed `allocation_rules` blueprint `priority: 0` → `1..4` to satisfy PostgreSQL `CHECK (priority >= 1 AND priority <= 100)`.
+  - Fixed `getCurrentMarketContext()` to read real `FxRateObservation` (`sellExact ?? sell ?? mid`) and `MacroObservation` (`observed_at DESC`).
+  - Added strict overdraft protection (`409 Conflict` under `FOR UPDATE` row lock), self-transfer rejection (`400`), and strict `parseMinorInput` validation (`NaN`/`Infinity`/BIGINT bounds).
+  - Added inline Edit UI in `IncomePlanTab.tsx` and `ExpensePlanTab.tsx` (with 12-month variable distribution editor), fund-to-fund `transfer_out` selector in `FundsProvisionsTab.tsx`, and reserve target + provisional opening balance confirmation + audited reopen controls in `AnnualPlanningTab.tsx`.
+- **Frontend Jest ESM/TS5 Fix (`ee344bb`):**
+  - Added `jest.config.cjs` + `jest.esbuild-transformer.cjs` (`esbuild` + `babel-plugin-jest-hoist`) and declared `@testing-library/dom` in `package.json` `devDependencies`.
+  - Verified `npm run test:ui -- --runInBand` (**2/2 suites, 6/6 tests PASS in 4.24s**), including full 10-subsection `CashFlow.test.tsx` DOM navigation and `calculations.ts` deductions proof.
+- **PostgreSQL 16 Real-Database Certification & Data-Preserving Rollback (`dc1f56d`):**
+  - Caught and fixed PostgreSQL 16 reserved keyword `current_date` → `current_price_date` in `018_strategic_budget_schema.sql` and `BudgetMpiBasket`.
+  - Aligned MICM fuel price lookup with canonical `gasoline_regular`/`gasoline_premium` IDs.
+  - Added `scripts/rollback-budget-018.js` (verified JSON + SHA-256 export of all 16 tables prior to executing down-migration) and `tests/integration/postgresStrategicBudgetCertification.test.js` (**5/5 PASS on isolated PostgreSQL 16**).
+  - Verified `SchemaDriftService.audit().isSynced === true` and Providence host benchmarks (`GET /overview` p50 `285.53 ms`, 16 tables `880 KB`, Node RSS `92.4 MiB`).
+- **Certification Deliverables:**
+  - Added `MAGNUS_PREPRODUCTION_VALIDATION_REPORT.md` (Verdict: **CONDITIONAL GO**), `MAGNUS_FINANCIAL_INTEGRITY_REPORT.md`, and `MAGNUS_DEPLOYMENT_PLAN.md`.

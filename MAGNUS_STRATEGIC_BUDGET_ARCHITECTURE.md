@@ -169,4 +169,13 @@
 
 ### 5.3 Rollback Procedure
 1. Revert application image / git checkout to previous commit.
-2. If schema removal is required (only before production data is kept), run `server/migrations/rollbacks/018_strategic_budget_schema_down.sql` which drops only the 15 new `budget_*` / `fiscal_years` / `financial_funds` / `fund_movements` / `allocation_rules` / `financial_calendar_events` tables and removes the `018_strategic_budget_schema.sql` row from `schema_migrations`, leaving all pre-existing MAGNUS tables untouched.
+2. If schema removal is required, run the data-preserving rollback tool `node scripts/rollback-budget-018.js --confirm-rollback`, which exports all **16** strategic budget tables to a verified JSON archive with SHA-256 checksum BEFORE executing `server/migrations/rollbacks/018_strategic_budget_schema_down.sql` and removing the `018_strategic_budget_schema.sql` row from `schema_migrations`, leaving all pre-existing MAGNUS tables untouched.
+
+---
+
+## Phase VI Certification Amendments (2026-12-06)
+- **PostgreSQL 16 Reserved Keyword Fix:** Renamed `budget_mpi_baskets.current_date` → `current_price_date` (`field: 'current_price_date'` on `BudgetMpiBasket`) to prevent PostgreSQL reserved keyword syntax errors.
+- **PostgreSQL Constraint & Market Intelligence Parity:** Normalized `allocation_rules` default blueprint priorities to `1..4` (`CHECK (priority >= 1)`), aligned `FxRateObservation` (`sellExact ?? sell ?? mid`), `MacroObservation` (`observed_at DESC`), and `FuelPriceObservation` canonical MICM keys (`gasoline_regular` / `gasoline_premium`).
+- **Concurrency & Overdraft Guard:** Enforced `SELECT ... FOR UPDATE` row-level locking on `financial_funds` with `409 Conflict` overdraft protection and `400 Bad Request` self-transfer rejection.
+- **Frontend Test Runner:** Stabilized Jest 26 + TypeScript 5 + ESM via `jest.config.cjs` and `jest.esbuild-transformer.cjs`.
+- **Certification Evidence:** See `MAGNUS_PREPRODUCTION_VALIDATION_REPORT.md`, `MAGNUS_FINANCIAL_INTEGRITY_REPORT.md`, and `MAGNUS_DEPLOYMENT_PLAN.md` (Verdict: **CONDITIONAL GO**).
