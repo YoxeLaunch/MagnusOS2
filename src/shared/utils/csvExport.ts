@@ -11,9 +11,10 @@ export const exportToCSV = <T extends object>(data: T[], filename: string) => {
         headers.join(','),
         ...data.map(row => headers.map(header => {
             const value = row[header];
-            // Escape quotes and handle commas
-            const strValue = typeof value === 'string' ? value : String(value);
-            return `"${strValue.replace(/"/g, '""')}"`;
+            // Escape quotes, handle commas, and neutralize CSV formula injection (=, +, -, @, \t, \r)
+            const rawStr = value === null || value === undefined ? '' : (typeof value === 'string' ? value : String(value));
+            const safeStr = /^[=+\-@\t\r]/.test(rawStr) ? `'${rawStr}` : rawStr;
+            return `"${safeStr.replace(/"/g, '""')}"`;
         }).join(','))
     ].join('\n');
 

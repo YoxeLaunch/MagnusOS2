@@ -1,122 +1,210 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useData } from '../context/DataContext';
-import { calculateAnnualAmount, calculateAnnualAmountV2, formatCurrency, calculateTotalAnnual } from '../utils/calculations';
-import { calculateISR, calculateNetSalary, SUGGESTED_RATES } from '../utils/salaryCalculations';
-import { getCategoryIcon, INCOME_CATEGORIES, EXPENSE_CATEGORIES, EXPENSE_CATEGORY_GROUPS } from '../utils/categoryIcons';
-import { CategoryPicker } from '../components/CategoryPicker';
 import {
-    Plus, Trash2, TrendingUp, TrendingDown, Calendar, Save, X, Trophy, Pencil,
-    ArrowRightLeft, ArrowDownCircle, ArrowUpCircle, Printer, HeartPulse, CreditCard, Shirt, Coins,
-    ArrowUpRight, ChevronDown, ChevronRight, FileText, Tag, CalendarClock, ShieldCheck, Activity
+    ArrowRightLeft, ArrowUpCircle, ArrowDownCircle, ShieldCheck, Activity, Calendar,
+    LayoutDashboard, Layers, Sliders, TrendingUp, History, FileSpreadsheet, Plus,
+    Printer, Download, Sparkles, X, CheckCircle2, Lock
 } from 'lucide-react';
-import { Transaction } from '../types';
+import { formatCurrency } from '../utils/calculations';
 import { exportToCSV } from '../../../shared/utils/csvExport';
 import { PrintOptionsModal, PrintOptions } from '../components/PrintOptionsModal';
 import { DatePicker } from '../../../shared/components/ui/DatePicker';
 import finanzaApi, { CashFlowResponse } from '../api/finanzaApi';
+import strategicBudgetApi, {
+    FiscalYearSummary,
+    ExecutiveOverviewResponse
+} from '../api/strategicBudgetApi';
+import { useToast } from '../../../shared/context/ToastContext';
 
-interface StatCardProps {
-    label: string;
-    value: number;
-    icon: React.ElementType;
-    bg?: string;
-    isNegative?: boolean;
-}
+import { ExecutiveSummaryTab } from '../components/budget/ExecutiveSummaryTab';
+import { AnnualPlanningTab } from '../components/budget/AnnualPlanningTab';
+import { IncomePlanTab } from '../components/budget/IncomePlanTab';
+import { ExpensePlanTab } from '../components/budget/ExpensePlanTab';
+import { FundsProvisionsTab } from '../components/budget/FundsProvisionsTab';
+import { CapitalAllocationTab } from '../components/budget/CapitalAllocationTab';
+import { ExecutionControlTab } from '../components/budget/ExecutionControlTab';
+import { ForecastIntelligenceTab } from '../components/budget/ForecastIntelligenceTab';
+import { FinancialCalendarTab, HistoryAuditTab } from '../components/budget/CalendarAuditTabs';
 
-interface InputGroupProps {
-    label: string;
-    children: React.ReactNode;
-}
+type BudgetTabId =
+    | 'summary'
+    | 'planning'
+    | 'incomes'
+    | 'expenses'
+    | 'funds'
+    | 'capital'
+    | 'execution'
+    | 'forecast'
+    | 'calendar'
+    | 'audit';
 
-interface ModalProps {
-    title: string;
-    onClose: () => void;
-    onSave: () => void;
-    saveLabel: string;
-    children: React.ReactNode;
-    color: 'green' | 'red';
-}
+const SUB_TABS: Array<{ id: BudgetTabId; label: string; icon: React.ElementType }> = [
+    { id: 'summary', label: 'Resumen Ejecutivo', icon: LayoutDashboard },
+    { id: 'planning', label: 'Planificación Anual', icon: FileSpreadsheet },
+    { id: 'incomes', label: 'Plan Ingresos', icon: ArrowUpCircle },
+    { id: 'expenses', label: 'Plan Gastos', icon: ArrowDownCircle },
+    { id: 'funds', label: 'Fondos y Provisiones', icon: Layers },
+    { id: 'capital', label: 'Asignación de Capital', icon: Sliders },
+    { id: 'execution', label: 'Ejecución Presupuestaria', icon: ShieldCheck },
+    { id: 'forecast', label: 'Forecast', icon: TrendingUp },
+    { id: 'calendar', label: 'Calendario Financiero', icon: Calendar },
+    { id: 'audit', label: 'Histórico y Auditoría', icon: History }
+];
 
-// Previsualiza el impacto anual de un borrador de ingreso/gasto mientras se edita en el modal,
-// usando la misma lógica que la columna "Impacto Anual" de la tabla.
-const estimateAnnualImpact = (draft: Partial<Transaction>, currencies: any): number => {
-    if (!draft.amount || !draft.frequency) return 0;
-    const deductionAmount = draft.deductions ? (draft.deductions.afp || 0) + (draft.deductions.sfs || 0) + (draft.deductions.isr || 0) + (draft.deductions.others?.reduce((s, o) => s + o.amount, 0) || 0) : 0;
-    const netAmount = draft.amount - deductionAmount;
-    return calculateAnnualAmountV2({
-        id: 'preview', name: draft.name || '', amount: netAmount, frequency: draft.frequency,
-        category: draft.category || '', currency: draft.currency || 'DOP', type: draft.type || 'expense',
-        validFrom: draft.validFrom, validTo: draft.validTo
-    } as Transaction, currencies);
-};
-
-// Tarjeta con encabezado propio para agrupar secciones del formulario (Datos Básicos, Categoría, etc.)
-const SectionCard: React.FC<{ title: string; icon: React.ElementType; children: React.ReactNode }> = ({ title, icon: Icon, children }) => (
-    <div className="p-4 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm space-y-3">
-        <h4 className="text-[11px] font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider flex items-center gap-1.5 pb-2 border-b border-gray-100 dark:border-gray-700/70">
-            <Icon size={13} /> {title}
-        </h4>
-        {children}
-    </div>
-);
-
-const SummaryPreview: React.FC<{ draft: Partial<Transaction>; currencies: any; accent: 'green' | 'red'; totalForShare?: number }> = ({ draft, currencies, accent, totalForShare }) => {
-    const annualImpact = estimateAnnualImpact(draft, currencies);
-    const monthlyEquivalent = annualImpact / 12;
-    const CatIcon = getCategoryIcon(draft.category, draft.type as any);
-    const share = totalForShare && totalForShare > 0 ? Math.min(100, (annualImpact / totalForShare) * 100) : null;
-    const tint = accent === 'green'
-        ? { bg: 'bg-green-50 dark:bg-green-900/20', border: 'border-green-200 dark:border-green-800', text: 'text-success dark:text-green-400', barBg: 'bg-green-200 dark:bg-green-900/40', bar: 'bg-green-500' }
-        : { bg: 'bg-red-50 dark:bg-red-900/20', border: 'border-red-200 dark:border-red-800', text: 'text-error dark:text-red-400', barBg: 'bg-red-200 dark:bg-red-900/40', bar: 'bg-red-500' };
-    return (
-        <div className={`p-5 rounded-xl border space-y-4 self-start ${tint.bg} ${tint.border}`}>
-            <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-xl bg-card flex items-center justify-center shrink-0">
-                    <CatIcon size={20} className={tint.text} />
-                </div>
-                <div className="min-w-0">
-                    <div className={`font-bold truncate ${tint.text}`}>{draft.category || 'Sin categoría'}</div>
-                    <div className={`text-xs truncate opacity-80 ${tint.text}`}>{draft.name || 'Nuevo concepto'}</div>
-                </div>
-            </div>
-
-            <div>
-                <div className={`text-xs uppercase font-semibold opacity-80 ${tint.text}`}>Impacto Anual Estimado</div>
-                <div className={`text-3xl font-bold ${tint.text}`}>{formatCurrency(annualImpact)}</div>
-            </div>
-            <div className={`h-1.5 w-full rounded-full overflow-hidden ${tint.barBg}`}>
-                <div className={`h-full rounded-full ${tint.bar}`} style={{ width: '100%' }}></div>
-            </div>
-
-            <div className="space-y-1.5 text-sm">
-                <div className="flex justify-between items-center">
-                    <span className={`text-xs opacity-80 ${tint.text}`}>Equivalente Mensual</span>
-                    <span className={`font-medium ${tint.text}`}>{formatCurrency(monthlyEquivalent)}</span>
-                </div>
-                <div className="flex justify-between items-center">
-                    <span className={`text-xs opacity-80 ${tint.text}`}>Frecuencia</span>
-                    <span className={`font-medium ${tint.text}`}>{draft.frequency || '—'}</span>
-                </div>
-                <div className="flex justify-between items-center">
-                    <span className={`text-xs opacity-80 ${tint.text}`}>Vigencia</span>
-                    <span className={`font-medium text-right ${tint.text}`}>{draft.validFrom || 'Todo el año'}{draft.validTo ? ` a ${draft.validTo}` : ''}</span>
-                </div>
-            </div>
-
-            {share !== null && (
-                <div className={`pt-3 border-t text-xs ${tint.border} ${tint.text} opacity-90`}>
-                    Este {accent === 'green' ? 'ingreso' : 'gasto'} representa el <strong>{share.toFixed(1)}%</strong> de tu presupuesto anual {accent === 'green' ? 'de ingresos' : 'de gastos'}
-                </div>
-            )}
-        </div>
-    );
+const STATUS_BADGE: Record<string, string> = {
+    draft: 'bg-amber-500/15 text-amber-500 border-amber-500/30',
+    approved: 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30',
+    active: 'bg-sky-500/15 text-sky-500 border-sky-500/30',
+    closing: 'bg-purple-500/15 text-purple-400 border-purple-500/30',
+    closed: 'bg-slate-500/20 text-slate-400 border-slate-500/30',
+    archived: 'bg-slate-600/20 text-slate-400 border-slate-600/30'
 };
 
 export const CashFlow: React.FC = () => {
     const { t } = useTranslation(['cashflow', 'common']);
-    const [activeTab, setActiveTab] = useState<'income' | 'expense' | 'ledger'>('income');
+    const toast = useToast();
+
+    const [activeTab, setActiveTab] = useState<BudgetTabId>('summary');
+    const [fiscalYears, setFiscalYears] = useState<FiscalYearSummary[]>([]);
+    const [selectedFyId, setSelectedFyId] = useState<string | null>(null);
+    const [selectedBudgetId, setSelectedBudgetId] = useState<string | null>(null);
+    const [incomeTier, setIncomeTier] = useState<'conservative' | 'expected' | 'favorable'>('conservative');
+    const [viewGranularity, setViewGranularity] = useState<'monthly' | 'quarterly' | 'semiannual' | 'annual' | 'ytd'>('annual');
+    const [overview, setOverview] = useState<ExecutiveOverviewResponse | null>(null);
+    const [isLoading, setIsLoading] = useState(true);
+    const [error, setError] = useState<string | null>(null);
+
     const [showPrintModal, setShowPrintModal] = useState(false);
+    const [showCreateFyModal, setShowCreateFyModal] = useState(false);
+    const [newFyForm, setNewFyForm] = useState({
+        year: '2027',
+        currency: 'DOP',
+        openingBalance: '0',
+        openingBalanceProvisional: true,
+        emergencyReserveTarget: '110000',
+        cloneFromFiscalYearId: ''
+    });
+
+    const loadFiscalYears = useCallback(async (preferredFyId?: string) => {
+        try {
+            const list = await strategicBudgetApi.listFiscalYears();
+            setFiscalYears(list);
+            if (preferredFyId && list.some(y => y.id === preferredFyId)) {
+                setSelectedFyId(preferredFyId);
+            } else if (list.length > 0 && (!selectedFyId || !list.some(y => y.id === selectedFyId))) {
+                const fy2027 = list.find(y => y.year === 2027);
+                setSelectedFyId((fy2027 || list[list.length - 1]).id);
+            }
+            return list;
+        } catch (err: any) {
+            setError(err.message || 'Error al cargar ejercicios financieros');
+            return [];
+        }
+    }, [selectedFyId]);
+
+    const loadOverview = useCallback(async (fyId: string, budgetId?: string | null) => {
+        setIsLoading(true);
+        setError(null);
+        try {
+            const data = await strategicBudgetApi.getOverview(fyId, {
+                budgetId: budgetId || undefined,
+                incomeTier
+            });
+            setOverview(data);
+            if (!budgetId && data.budget?.id) {
+                setSelectedBudgetId(data.budget.id);
+            }
+        } catch (err: any) {
+            setError(err.message || 'Error al cargar el presupuesto estratégico');
+        } finally {
+            setIsLoading(false);
+        }
+    }, [incomeTier]);
+
+    useEffect(() => {
+        loadFiscalYears().then((list) => {
+            if (!list || list.length === 0) setIsLoading(false);
+        });
+    }, []);
+
+    useEffect(() => {
+        if (selectedFyId) {
+            loadOverview(selectedFyId, selectedBudgetId);
+        }
+    }, [selectedFyId, selectedBudgetId, incomeTier, loadOverview]);
+
+    const handleSelectFy = (fyId: string) => {
+        setSelectedFyId(fyId);
+        setSelectedBudgetId(null);
+    };
+
+    const handleRefresh = async () => {
+        await loadFiscalYears(selectedFyId || undefined);
+        if (selectedFyId) {
+            await loadOverview(selectedFyId, selectedBudgetId);
+        }
+    };
+
+    const handleInitialize2027 = async () => {
+        setIsLoading(true);
+        try {
+            const res = await strategicBudgetApi.initialize2027Blueprint();
+            toast.success('Ejercicio FY 2027 inicializado con los 3 borradores configurables MAGNUS Intelligence.');
+            await loadFiscalYears(res.fiscalYear.id);
+            setSelectedFyId(res.fiscalYear.id);
+            setSelectedBudgetId(res.budgets?.[0]?.id || null);
+        } catch (err: any) {
+            toast.error(err.message);
+            setIsLoading(false);
+        }
+    };
+
+    const handleCreateFiscalYear = async (e: React.FormEvent) => {
+        e.preventDefault();
+        try {
+            const created = await strategicBudgetApi.createFiscalYear({
+                year: Number(newFyForm.year),
+                currency: newFyForm.currency,
+                openingBalance: parseFloat(newFyForm.openingBalance) || 0,
+                openingBalanceProvisional: newFyForm.openingBalanceProvisional,
+                emergencyReserveTarget: parseFloat(newFyForm.emergencyReserveTarget) || 110000,
+                cloneFromFiscalYearId: newFyForm.cloneFromFiscalYearId || undefined
+            });
+            toast.success(`Ejercicio FY ${created.year} creado correctamente.`);
+            setShowCreateFyModal(false);
+            await loadFiscalYears(created.id);
+            setSelectedFyId(created.id);
+            setSelectedBudgetId(null);
+        } catch (err: any) {
+            toast.error(err.message);
+        }
+    };
+
+    const handleToggleSurvivalMode = async (enabled: boolean) => {
+        if (!selectedFyId) return;
+        try {
+            await strategicBudgetApi.updateFiscalYear(selectedFyId, { survivalModeEnabled: enabled });
+            toast.success(enabled ? 'Modo Supervivencia activado.' : 'Modo Operativo Normal restaurado.');
+            await handleRefresh();
+        } catch (err: any) {
+            toast.error(err.message);
+        }
+    };
+
+    const handleExportSummaryCsv = () => {
+        if (!overview?.mcam?.expenseBreakdowns) return;
+        const rows = overview.mcam.expenseBreakdowns.map((e: any) => ({
+            ejercicio: overview.fiscalYear.year,
+            presupuesto: overview.budget?.name || '',
+            partida: e.name,
+            categoria: e.category,
+            bloque_mcam: e.mcamBucket,
+            naturaleza: e.expenseNature,
+            mensual_est: e.monthlyAvg,
+            anual_est: e.annual
+        }));
+        exportToCSV(rows, `magnus-presupuesto-fy${overview.fiscalYear.year}`);
+    };
 
     const handlePrint = (options: PrintOptions) => {
         const params = new URLSearchParams();
@@ -133,71 +221,322 @@ export const CashFlow: React.FC = () => {
         setShowPrintModal(false);
     };
 
+    const has2027 = fiscalYears.some(y => y.year === 2027);
+
     return (
-        <div className="p-4 md:p-8 max-w-7xl mx-auto space-y-8">
-            <header className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-border pb-6">
-                <div>
-                    <h2 className="text-2xl font-bold text-text flex items-center gap-2">
-                        <ArrowRightLeft className="text-primary" /> {t('cashflow:title')}
-                    </h2>
-                    <p className="text-sm text-gray-500 dark:text-gray-400">Control centralizado 2026</p>
+        <div className="p-4 md:p-8 max-w-[1440px] mx-auto space-y-6 pb-24">
+            {/* Institutional Header + Global Fiscal Year Engine Selector */}
+            <header className="space-y-4 border-b border-slate-200 dark:border-white/10 pb-5">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                    <div>
+                        <div className="flex items-center gap-2.5 flex-wrap">
+                            <h2 className="text-2xl md:text-3xl font-serif font-bold text-slate-900 dark:text-white flex items-center gap-2.5">
+                                <ArrowRightLeft className="text-theme-gold" size={26} />
+                                {t('cashflow:title', 'Presupuesto y Flujo')}
+                            </h2>
+                            <span className="text-[10px] font-mono uppercase tracking-widest px-2.5 py-0.5 rounded-full bg-theme-gold/15 text-theme-gold border border-theme-gold/30 font-bold">
+                                Strategic Budget Management
+                            </span>
+                            {overview?.fiscalYear && (
+                                <span className={`text-[10px] font-mono uppercase px-2.5 py-0.5 rounded-full border font-bold ${STATUS_BADGE[overview.fiscalYear.status] || STATUS_BADGE.draft}`}>
+                                    FY {overview.fiscalYear.year} · {overview.fiscalYear.status}
+                                </span>
+                            )}
+                            {overview?.budget && (
+                                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate-100 dark:bg-white/10 text-slate-600 dark:text-slate-300 flex items-center gap-1">
+                                    {overview.budget.isOfficial ? <CheckCircle2 size={11} className="text-emerald-500" /> : <Lock size={11} className="text-amber-500" />}
+                                    v{overview.budget.activeVersionNumber} · {overview.budget.isOfficial ? 'Oficial' : 'Borrador'}
+                                </span>
+                            )}
+                        </div>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                            Gobernanza presupuestaria multianual, modelo de asignación de capital MCAM, fondos respaldados y control en vivo contra el Ledger.
+                        </p>
+                    </div>
+
+                    {/* Global Action Buttons */}
+                    <div className="flex flex-wrap items-center gap-2">
+                        {!has2027 && (
+                            <button
+                                onClick={handleInitialize2027}
+                                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-theme-gold hover:bg-yellow-500 text-slate-950 text-xs font-bold shadow-sm transition-all"
+                            >
+                                <Sparkles size={14} /> Inicializar Borradores 2027
+                            </button>
+                        )}
+                        <button
+                            onClick={handleExportSummaryCsv}
+                            disabled={!overview}
+                            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:border-sky-500/40 disabled:opacity-40"
+                        >
+                            <Download size={14} /> CSV
+                        </button>
+                        <button
+                            onClick={() => setShowPrintModal(true)}
+                            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:border-theme-gold/50"
+                            aria-label="Imprimir Reporte"
+                        >
+                            <Printer size={14} /> Informe
+                        </button>
+                    </div>
                 </div>
 
-                {/* Tab Switcher */}
-                <div className="flex bg-gray-100 dark:bg-gray-800 p-1 rounded-xl self-start md:self-auto" role="tablist" aria-label="Selector de flujo financiero">
-                    <button
-                        onClick={() => setActiveTab('income')}
-                        role="tab"
-                        aria-selected={activeTab === 'income'}
-                        aria-controls="panel-income"
-                        id="tab-income"
-                        className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold transition-all ${activeTab === 'income'
-                            ? 'bg-card text-success shadow-sm'
-                            : 'text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'
-                            }`}
-                    >
-                        <ArrowUpCircle size={16} aria-hidden="true" /> Plan Ingresos
-                    </button>
-                    <button
-                        onClick={() => setActiveTab('expense')}
-                        role="tab"
-                        aria-selected={activeTab === 'expense'}
-                        aria-controls="panel-expense"
-                        id="tab-expense"
-                        className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold transition-all ${activeTab === 'expense'
-                            ? 'bg-card text-error shadow-sm'
-                            : 'text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'
-                            }`}
-                    >
-                        <ArrowDownCircle size={16} aria-hidden="true" /> Plan Gastos
-                    </button>
-                    <button
-                        onClick={() => setActiveTab('ledger')}
-                        role="tab"
-                        aria-selected={activeTab === 'ledger'}
-                        aria-controls="panel-ledger"
-                        id="tab-ledger"
-                        className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold transition-all ${activeTab === 'ledger'
-                            ? 'bg-card text-primary shadow-sm'
-                            : 'text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'
-                            }`}
-                    >
-                        <ShieldCheck size={16} aria-hidden="true" /> Flujo Real (Ledger)
-                    </button>
+                {/* Fiscal Year Switcher + Income Tier + Granularity Bar */}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Selector de ejercicio financiero">
+                        {fiscalYears.map(fy => {
+                            const active = fy.id === selectedFyId;
+                            return (
+                                <button
+                                    key={fy.id}
+                                    onClick={() => handleSelectFy(fy.id)}
+                                    className={`px-3.5 py-1.5 rounded-xl text-xs font-mono font-bold transition-all border ${
+                                        active
+                                            ? 'bg-sky-500/15 border-sky-500/50 text-sky-600 dark:text-sky-400 shadow-sm'
+                                            : 'bg-white dark:bg-neutral-900/60 border-slate-200 dark:border-white/10 text-slate-500 hover:text-slate-900 dark:hover:text-white'
+                                    }`}
+                                >
+                                    FY {fy.year}
+                                </button>
+                            );
+                        })}
+                        <button
+                            onClick={() => setShowCreateFyModal(true)}
+                            className="flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-white/5 hover:bg-slate-200 dark:hover:bg-white/10 text-slate-600 dark:text-slate-300 border border-dashed border-slate-300 dark:border-white/20"
+                        >
+                            <Plus size={13} /> Crear ejercicio
+                        </button>
+                    </div>
+
+                    {overview && (
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <div className="inline-flex p-0.5 rounded-xl bg-slate-100 dark:bg-neutral-900 border border-slate-200 dark:border-white/10">
+                                {([
+                                    ['conservative', 'Conservador'],
+                                    ['expected', 'Esperado'],
+                                    ['favorable', 'Favorable']
+                                ] as const).map(([tier, label]) => (
+                                    <button
+                                        key={tier}
+                                        onClick={() => setIncomeTier(tier)}
+                                        className={`px-2.5 py-1 rounded-lg font-semibold transition-all ${
+                                            incomeTier === tier
+                                                ? 'bg-white dark:bg-neutral-800 text-emerald-600 dark:text-emerald-400 shadow-sm'
+                                                : 'text-slate-500'
+                                        }`}
+                                    >
+                                        {label}
+                                    </button>
+                                ))}
+                            </div>
+
+                            <select
+                                value={viewGranularity}
+                                onChange={e => setViewGranularity(e.target.value as any)}
+                                aria-label="Vista temporal"
+                                className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-neutral-900 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200 font-semibold"
+                            >
+                                <option value="monthly">Vista Mensual</option>
+                                <option value="quarterly">Vista Trimestral</option>
+                                <option value="semiannual">Vista Semestral</option>
+                                <option value="annual">Vista Anual</option>
+                                <option value="ytd">Acumulado YTD</option>
+                            </select>
+                        </div>
+                    )}
                 </div>
+
+                {/* 10 Contextual Secondary Sub-Navigation Tabs */}
+                <nav
+                    className="flex items-center gap-1 overflow-x-auto pb-1 custom-scrollbar"
+                    role="tablist"
+                    aria-label="Subsecciones de Presupuesto y Flujo"
+                >
+                    {SUB_TABS.map(tab => {
+                        const Icon = tab.icon;
+                        const active = activeTab === tab.id;
+                        return (
+                            <button
+                                key={tab.id}
+                                role="tab"
+                                aria-selected={active}
+                                onClick={() => setActiveTab(tab.id)}
+                                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-all border ${
+                                    active
+                                        ? 'bg-sky-500/15 border-sky-500/40 text-sky-600 dark:text-sky-400 shadow-sm'
+                                        : 'border-transparent text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/5 hover:text-slate-900 dark:hover:text-white'
+                                }`}
+                            >
+                                <Icon size={14} aria-hidden="true" />
+                                {tab.label}
+                            </button>
+                        );
+                    })}
+                </nav>
             </header>
 
-            <div className="animate-in slide-in-from-bottom-4 duration-300 fade-in">
-                {activeTab === 'income' && (
-                    <div role="tabpanel" id="panel-income" aria-labelledby="tab-income"><IncomesView onPrint={() => setShowPrintModal(true)} /></div>
-                )}
-                {activeTab === 'expense' && (
-                    <div role="tabpanel" id="panel-expense" aria-labelledby="tab-expense"><ExpensesView /></div>
-                )}
-                {activeTab === 'ledger' && (
-                    <div role="tabpanel" id="panel-ledger" aria-labelledby="tab-ledger"><LedgerCashFlowView /></div>
-                )}
-            </div>
+            {/* Empty Onboarding State (No Fiscal Years Yet) */}
+            {!isLoading && fiscalYears.length === 0 && (
+                <div className="p-10 rounded-3xl bg-white dark:bg-neutral-900/70 border border-theme-gold/30 text-center space-y-5">
+                    <div className="w-14 h-14 mx-auto rounded-2xl bg-theme-gold/15 border border-theme-gold/30 flex items-center justify-center text-theme-gold">
+                        <Sparkles size={26} />
+                    </div>
+                    <div className="max-w-xl mx-auto space-y-2">
+                        <h3 className="text-xl font-serif font-bold text-slate-900 dark:text-white">
+                            Inicia tu Gobernanza Presupuestaria Estratégica (2027–2030)
+                        </h3>
+                        <p className="text-sm text-slate-500 dark:text-slate-400">
+                            Inicializa el ejercicio <strong>FY 2027</strong> con los 3 borradores de referencia MAGNUS Intelligence (Original RD$20,500, Conservador Corregido RD$20,750 y Estratégico Ampliado RD$22,900) o crea un ejercicio desde cero. Ningún borrador se aprueba automáticamente.
+                        </p>
+                    </div>
+                    <div className="flex flex-wrap justify-center gap-3">
+                        <button
+                            onClick={handleInitialize2027}
+                            className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-theme-gold hover:bg-yellow-500 text-slate-950 font-bold text-sm shadow-lg"
+                        >
+                            <Sparkles size={16} /> Inicializar Borradores FY 2027
+                        </button>
+                        <button
+                            onClick={() => setShowCreateFyModal(true)}
+                            className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 dark:bg-white/10 text-white font-semibold text-sm"
+                        >
+                            <Plus size={16} /> Crear Ejercicio desde Cero
+                        </button>
+                    </div>
+                </div>
+            )}
+
+            {/* Loading & Error States */}
+            {isLoading && (
+                <div className="p-12 text-center text-slate-500 animate-pulse text-sm">
+                    <Activity className="animate-spin inline-block mr-2" size={18} />
+                    Calculando modelo MCAM, fondos y control presupuestario...
+                </div>
+            )}
+
+            {error && (
+                <div className="p-5 rounded-2xl bg-red-500/10 border border-red-500/30 text-red-500 text-xs flex items-center justify-between">
+                    <span>{error}</span>
+                    <button onClick={handleRefresh} className="px-3 py-1.5 rounded-lg bg-red-600 text-white font-bold">
+                        Reintentar
+                    </button>
+                </div>
+            )}
+
+            {/* Main Active Tab Content */}
+            {!isLoading && overview && (
+                <div className="animate-in fade-in duration-200">
+                    {activeTab === 'summary' && (
+                        <ExecutiveSummaryTab
+                            overview={overview}
+                            viewGranularity={viewGranularity}
+                            onNavigateTab={(tab) => setActiveTab(tab as BudgetTabId)}
+                            onToggleSurvivalMode={handleToggleSurvivalMode}
+                        />
+                    )}
+                    {activeTab === 'planning' && (
+                        <AnnualPlanningTab
+                            overview={overview}
+                            selectedBudgetId={selectedBudgetId}
+                            onSelectBudget={(id) => setSelectedBudgetId(id)}
+                            onRefresh={handleRefresh}
+                        />
+                    )}
+                    {activeTab === 'incomes' && (
+                        <IncomePlanTab overview={overview} onRefresh={handleRefresh} />
+                    )}
+                    {activeTab === 'expenses' && (
+                        <ExpensePlanTab overview={overview} onRefresh={handleRefresh} />
+                    )}
+                    {activeTab === 'funds' && (
+                        <FundsProvisionsTab overview={overview} onRefresh={handleRefresh} />
+                    )}
+                    {activeTab === 'capital' && (
+                        <CapitalAllocationTab overview={overview} onRefresh={handleRefresh} />
+                    )}
+                    {activeTab === 'execution' && (
+                        <ExecutionControlTab
+                            overview={overview}
+                            onRefresh={handleRefresh}
+                            ledgerSubView={
+                                <LedgerCashFlowView
+                                    defaultStartDate={overview.fiscalYear.startDate}
+                                    defaultEndDate={overview.fiscalYear.endDate}
+                                    currency={overview.fiscalYear.currency}
+                                />
+                            }
+                        />
+                    )}
+                    {activeTab === 'forecast' && (
+                        <ForecastIntelligenceTab overview={overview} onRefresh={handleRefresh} />
+                    )}
+                    {activeTab === 'calendar' && (
+                        <FinancialCalendarTab overview={overview} onRefresh={handleRefresh} />
+                    )}
+                    {activeTab === 'audit' && (
+                        <HistoryAuditTab overview={overview} fiscalYears={fiscalYears} onRefresh={handleRefresh} />
+                    )}
+                </div>
+            )}
+
+            {/* Create Fiscal Year Modal */}
+            {showCreateFyModal && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm" onClick={() => setShowCreateFyModal(false)}>
+                    <form
+                        onSubmit={handleCreateFiscalYear}
+                        onClick={e => e.stopPropagation()}
+                        className="w-full max-w-md rounded-2xl bg-white dark:bg-neutral-900 border border-slate-200 dark:border-white/10 p-6 space-y-4 shadow-2xl"
+                    >
+                        <div className="flex items-center justify-between border-b border-slate-200 dark:border-white/10 pb-3">
+                            <h3 className="font-serif font-bold text-lg text-slate-900 dark:text-white">Crear Ejercicio Financiero</h3>
+                            <button type="button" onClick={() => setShowCreateFyModal(false)} className="text-slate-400 hover:text-slate-600"><X size={18} /></button>
+                        </div>
+                        <div className="space-y-3 text-xs">
+                            <div className="grid grid-cols-2 gap-3">
+                                <div>
+                                    <label className="font-semibold text-slate-500">Año Presupuestario</label>
+                                    <input type="number" min={2020} max={2100} required value={newFyForm.year} onChange={e => setNewFyForm({ ...newFyForm, year: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-black/30 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white font-mono" />
+                                </div>
+                                <div>
+                                    <label className="font-semibold text-slate-500">Moneda Funcional</label>
+                                    <select value={newFyForm.currency} onChange={e => setNewFyForm({ ...newFyForm, currency: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-black/30 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white">
+                                        <option value="DOP">DOP</option>
+                                        <option value="USD">USD</option>
+                                        <option value="EUR">EUR</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div>
+                                <label className="font-semibold text-slate-500">Usar ejercicio anterior como plantilla (opcional)</label>
+                                <select value={newFyForm.cloneFromFiscalYearId} onChange={e => setNewFyForm({ ...newFyForm, cloneFromFiscalYearId: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-black/30 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white">
+                                    <option value="">Desde cero</option>
+                                    {fiscalYears.map(fy => (
+                                        <option key={fy.id} value={fy.id}>Clonar estructura de FY {fy.year}</option>
+                                    ))}
+                                </select>
+                            </div>
+                            <div className="grid grid-cols-2 gap-3">
+                                <div>
+                                    <label className="font-semibold text-slate-500">Saldo Inicial</label>
+                                    <input type="number" step="0.01" value={newFyForm.openingBalance} onChange={e => setNewFyForm({ ...newFyForm, openingBalance: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-black/30 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white font-mono" />
+                                </div>
+                                <div>
+                                    <label className="font-semibold text-slate-500">Meta Reserva Emergencia</label>
+                                    <input type="number" step="0.01" value={newFyForm.emergencyReserveTarget} onChange={e => setNewFyForm({ ...newFyForm, emergencyReserveTarget: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-black/30 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white font-mono" />
+                                </div>
+                            </div>
+                            <label className="flex items-center gap-2 text-slate-600 dark:text-slate-300">
+                                <input type="checkbox" checked={newFyForm.openingBalanceProvisional} onChange={e => setNewFyForm({ ...newFyForm, openingBalanceProvisional: e.target.checked })} />
+                                Marcar saldo de apertura como provisional (pendiente conciliación)
+                            </label>
+                        </div>
+                        <div className="flex justify-end gap-2 pt-2">
+                            <button type="button" onClick={() => setShowCreateFyModal(false)} className="px-4 py-2 text-xs text-slate-500">Cancelar</button>
+                            <button type="submit" className="px-5 py-2 rounded-xl bg-theme-gold text-slate-950 font-bold text-xs">Crear Ejercicio</button>
+                        </div>
+                    </form>
+                </div>
+            )}
 
             {/* Print Modal */}
             <PrintOptionsModal
@@ -209,22 +548,26 @@ export const CashFlow: React.FC = () => {
     );
 };
 
-// --- LEDGER REAL CASH FLOW VIEW (Phase II Unified Read Model) ---
-const LedgerCashFlowView: React.FC = () => {
-    const [startDate, setStartDate] = useState('');
-    const [endDate, setEndDate] = useState('');
+// --- PRESERVED LEDGER REAL CASH FLOW VIEW (Phase II Unified Read Model) ---
+const LedgerCashFlowView: React.FC<{
+    defaultStartDate?: string;
+    defaultEndDate?: string;
+    currency?: 'DOP' | 'USD' | 'EUR';
+}> = ({ defaultStartDate = '', defaultEndDate = '', currency = 'DOP' }) => {
+    const [startDate, setStartDate] = useState(defaultStartDate);
+    const [endDate, setEndDate] = useState(defaultEndDate);
     const [cashFlow, setCashFlow] = useState<CashFlowResponse | null>(null);
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
 
-    const loadCashFlow = async () => {
+    const loadCashFlow = useCallback(async () => {
         setIsLoading(true);
         setError(null);
         try {
             const data = await finanzaApi.cashFlow.getCashFlow({
                 startDate: startDate || undefined,
                 endDate: endDate || undefined,
-                currency: 'DOP'
+                currency
             });
             setCashFlow(data);
         } catch (err: any) {
@@ -232,141 +575,80 @@ const LedgerCashFlowView: React.FC = () => {
         } finally {
             setIsLoading(false);
         }
-    };
+    }, [startDate, endDate, currency]);
 
     useEffect(() => {
         loadCashFlow();
-    }, [startDate, endDate]);
+    }, [loadCashFlow]);
 
     return (
         <div className="space-y-6">
-            {/* Filter and Status Bar */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-card p-4 rounded-xl border border-border">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-neutral-900/70 p-4 rounded-xl border border-slate-200 dark:border-white/10">
                 <div className="flex items-center gap-2">
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-primary/10 text-primary border border-primary/20">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/20">
                         <ShieldCheck size={14} /> PostgreSQL Double-Entry Engine
                     </span>
-                    <span className="text-xs text-gray-500 dark:text-gray-400">
-                        Fuente centralizada: LedgerReadService
+                    <span className="text-xs text-slate-500 dark:text-slate-400">
+                        Fuente centralizada: LedgerReadService (sin duplicar registros)
                     </span>
                 </div>
-                <div className="flex items-center gap-3">
-                    <div className="flex items-center gap-2">
-                        <DatePicker
-                            size="sm"
-                            align="right"
-                            placeholder="Desde"
-                            value={startDate}
-                            onChange={setStartDate}
-                            className="w-36"
-                        />
-                        <span className="text-xs text-gray-400 dark:text-gray-500 font-bold">-</span>
-                        <DatePicker
-                            size="sm"
-                            align="right"
-                            placeholder="Hasta"
-                            value={endDate}
-                            onChange={setEndDate}
-                            className="w-36"
-                        />
-                    </div>
-                    {(startDate || endDate) && (
-                        <button
-                            onClick={() => { setStartDate(''); setEndDate(''); }}
-                            className="text-xs text-gray-500 hover:text-text px-2 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
-                        >
-                            Limpiar
-                        </button>
-                    )}
+                <div className="flex items-center gap-2">
+                    <DatePicker size="sm" align="right" placeholder="Desde" value={startDate} onChange={setStartDate} className="w-36" />
+                    <span className="text-xs text-slate-400 font-bold">-</span>
+                    <DatePicker size="sm" align="right" placeholder="Hasta" value={endDate} onChange={setEndDate} className="w-36" />
                 </div>
             </div>
 
             {isLoading && (
-                <div className="p-12 text-center text-gray-500 animate-pulse">
-                    <Activity className="animate-spin inline-block mr-2" size={20} />
+                <div className="p-10 text-center text-slate-500 animate-pulse text-xs">
+                    <Activity className="animate-spin inline-block mr-2" size={16} />
                     Consultando balance y movimientos del Ledger...
                 </div>
             )}
 
             {error && (
-                <div className="p-6 rounded-xl border border-red-500/20 bg-red-500/10 text-red-600 dark:text-red-400 flex items-center justify-between">
-                    <div>
-                        <div className="font-bold">Error en consulta de Ledger</div>
-                        <div className="text-xs">{error}</div>
-                    </div>
-                    <button
-                        onClick={loadCashFlow}
-                        className="px-3 py-1.5 bg-red-600 text-white rounded-lg text-xs font-bold hover:bg-red-700"
-                    >
-                        Reintentar
-                    </button>
+                <div className="p-4 rounded-xl border border-red-500/20 bg-red-500/10 text-red-500 text-xs flex items-center justify-between">
+                    <span>{error}</span>
+                    <button onClick={loadCashFlow} className="px-3 py-1 bg-red-600 text-white rounded-lg font-bold">Reintentar</button>
                 </div>
             )}
 
             {!isLoading && !error && cashFlow && (
                 <>
-                    {/* Summary Stat Cards */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                        <div className="p-4 rounded-xl bg-card border border-border">
-                            <div className="text-xs text-gray-500 font-semibold uppercase">Ingresos Reales</div>
-                            <div className="text-2xl font-bold text-success mt-1">
-                                {formatCurrency(cashFlow.totalIncome)}
-                            </div>
-                            <div className="text-[11px] text-gray-400 mt-1">
-                                {cashFlow.totalIncomeMinor} centavos
-                            </div>
+                        <div className="p-4 rounded-xl bg-white dark:bg-neutral-900/70 border border-slate-200 dark:border-white/10">
+                            <div className="text-xs text-slate-500 font-semibold uppercase">Ingresos Reales</div>
+                            <div className="text-2xl font-mono font-bold text-emerald-500 mt-1">{formatCurrency(cashFlow.totalIncome, currency)}</div>
                         </div>
-
-                        <div className="p-4 rounded-xl bg-card border border-border">
-                            <div className="text-xs text-gray-500 font-semibold uppercase">Gastos Operativos</div>
-                            <div className="text-2xl font-bold text-error mt-1">
-                                {formatCurrency(cashFlow.totalExpense)}
-                            </div>
-                            <div className="text-[11px] text-gray-400 mt-1">
-                                {cashFlow.totalExpenseMinor} centavos
-                            </div>
+                        <div className="p-4 rounded-xl bg-white dark:bg-neutral-900/70 border border-slate-200 dark:border-white/10">
+                            <div className="text-xs text-slate-500 font-semibold uppercase">Gastos Operativos</div>
+                            <div className="text-2xl font-mono font-bold text-red-500 mt-1">{formatCurrency(cashFlow.totalExpense, currency)}</div>
                         </div>
-
-                        <div className="p-4 rounded-xl bg-card border border-border">
-                            <div className="text-xs text-gray-500 font-semibold uppercase">Inversiones</div>
-                            <div className="text-2xl font-bold text-amber-500 mt-1">
-                                {formatCurrency(cashFlow.totalInvested)}
-                            </div>
-                            <div className="text-[11px] text-gray-400 mt-1">
-                                {cashFlow.totalInvestedMinor} centavos
-                            </div>
+                        <div className="p-4 rounded-xl bg-white dark:bg-neutral-900/70 border border-slate-200 dark:border-white/10">
+                            <div className="text-xs text-slate-500 font-semibold uppercase">Inversiones</div>
+                            <div className="text-2xl font-mono font-bold text-amber-500 mt-1">{formatCurrency(cashFlow.totalInvested, currency)}</div>
                         </div>
-
-                        <div className="p-4 rounded-xl bg-card border border-border">
-                            <div className="text-xs text-gray-500 font-semibold uppercase">Flujo de Caja Neto</div>
-                            <div className={`text-2xl font-bold mt-1 ${BigInt(cashFlow.netCashFlowMinor) >= 0n ? 'text-primary' : 'text-error'}`}>
-                                {formatCurrency(cashFlow.netCashFlow)}
-                            </div>
-                            <div className="text-[11px] text-gray-400 mt-1">
-                                {cashFlow.transactionCount} transacciones en período
+                        <div className="p-4 rounded-xl bg-white dark:bg-neutral-900/70 border border-slate-200 dark:border-white/10">
+                            <div className="text-xs text-slate-500 font-semibold uppercase">Flujo de Caja Neto</div>
+                            <div className={`text-2xl font-mono font-bold mt-1 ${BigInt(cashFlow.netCashFlowMinor) >= 0n ? 'text-sky-500' : 'text-red-500'}`}>
+                                {formatCurrency(cashFlow.netCashFlow, currency)}
                             </div>
                         </div>
                     </div>
 
-                    {/* Timeline Breakdown Table */}
-                    <div className="bg-card rounded-xl border border-border overflow-hidden">
-                        <div className="p-4 border-b border-border flex items-center justify-between">
-                            <h3 className="font-bold text-text flex items-center gap-2 text-sm">
-                                <Calendar size={16} className="text-primary" /> Desglose Cronológico de Flujo Diario
-                            </h3>
-                            <span className="text-xs text-gray-500">
-                                {cashFlow.timeline.length} días con actividad
+                    <div className="bg-white dark:bg-neutral-900/70 rounded-xl border border-slate-200 dark:border-white/10 overflow-hidden">
+                        <div className="p-4 border-b border-slate-200 dark:border-white/10 flex items-center justify-between text-xs">
+                            <span className="font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                                <Calendar size={14} className="text-sky-500" /> Desglose Cronológico de Flujo Diario
                             </span>
+                            <span className="text-slate-400">{cashFlow.timeline.length} días con actividad</span>
                         </div>
-
                         {cashFlow.timeline.length === 0 ? (
-                            <div className="p-8 text-center text-gray-400 text-sm">
-                                No hay movimientos registrados en el período seleccionado.
-                            </div>
+                            <div className="p-8 text-center text-slate-400 text-xs">No hay movimientos registrados en el período seleccionado.</div>
                         ) : (
                             <div className="overflow-x-auto">
-                                <table className="w-full text-left text-sm">
-                                    <thead className="bg-muted/30 text-xs text-gray-500 border-b border-border">
+                                <table className="w-full text-left text-xs">
+                                    <thead className="bg-slate-50 dark:bg-white/5 text-slate-500 border-b border-slate-200 dark:border-white/10">
                                         <tr>
                                             <th className="p-3">Fecha</th>
                                             <th className="p-3 text-right">Ingresos</th>
@@ -375,24 +657,16 @@ const LedgerCashFlowView: React.FC = () => {
                                             <th className="p-3 text-right">Neto Diario</th>
                                         </tr>
                                     </thead>
-                                    <tbody className="divide-y divide-border">
+                                    <tbody className="divide-y divide-slate-100 dark:divide-white/5 font-mono">
                                         {cashFlow.timeline.map((day) => {
                                             const netMinor = BigInt(day.netMinor);
                                             return (
-                                                <tr key={day.date} className="hover:bg-muted/10 transition-colors">
-                                                    <td className="p-3 font-mono text-xs text-text">{day.date}</td>
-                                                    <td className="p-3 text-right font-medium text-success">
-                                                        {BigInt(day.incomeMinor) > 0n ? formatCurrency(day.income) : '—'}
-                                                    </td>
-                                                    <td className="p-3 text-right font-medium text-error">
-                                                        {BigInt(day.expenseMinor) > 0n ? formatCurrency(day.expense) : '—'}
-                                                    </td>
-                                                    <td className="p-3 text-right font-medium text-amber-500">
-                                                        {BigInt(day.investedMinor) > 0n ? formatCurrency(day.invested) : '—'}
-                                                    </td>
-                                                    <td className={`p-3 text-right font-bold ${netMinor >= 0n ? 'text-primary' : 'text-error'}`}>
-                                                        {formatCurrency(day.net)}
-                                                    </td>
+                                                <tr key={day.date} className="hover:bg-slate-50 dark:hover:bg-white/5">
+                                                    <td className="p-3 text-slate-700 dark:text-slate-200">{day.date}</td>
+                                                    <td className="p-3 text-right text-emerald-500">{BigInt(day.incomeMinor) > 0n ? formatCurrency(day.income, currency) : '—'}</td>
+                                                    <td className="p-3 text-right text-red-500">{BigInt(day.expenseMinor) > 0n ? formatCurrency(day.expense, currency) : '—'}</td>
+                                                    <td className="p-3 text-right text-amber-500">{BigInt(day.investedMinor) > 0n ? formatCurrency(day.invested, currency) : '—'}</td>
+                                                    <td className={`p-3 text-right font-bold ${netMinor >= 0n ? 'text-sky-500' : 'text-red-500'}`}>{formatCurrency(day.net, currency)}</td>
                                                 </tr>
                                             );
                                         })}
@@ -403,880 +677,6 @@ const LedgerCashFlowView: React.FC = () => {
                     </div>
                 </>
             )}
-        </div>
-    );
-};
-
-// --- INCOMES VIEW ---
-const IncomesView: React.FC<{ onPrint: () => void }> = ({ onPrint }) => {
-    const { t } = useTranslation(['cashflow', 'common']);
-    const { data, addTransaction, removeTransaction, updateTransaction, currencies } = useData();
-    const [isAdding, setIsAdding] = useState(false);
-    const [editingId, setEditingId] = useState<string | null>(null);
-    const [newIncome, setNewIncome] = useState<Partial<Transaction>>({
-        name: '', amount: 0, frequency: 'Mensual', category: 'Salario', currency: 'DOP', type: 'income',
-        deductions: { afp: 0, sfs: 0, isr: 0, others: [] }, validFrom: '', validTo: ''
-    });
-
-    const CATEGORIES = INCOME_CATEGORIES;
-    const [raiseSource, setRaiseSource] = useState<Transaction | null>(null);
-    const [expandedConcepts, setExpandedConcepts] = useState<Set<string>>(new Set());
-
-    const recentCategoryIds = useMemo(() => {
-        const counts: Record<string, number> = {};
-        (data.incomes || []).forEach(i => { if (i.category) counts[i.category] = (counts[i.category] || 0) + 1; });
-        return Object.entries(counts).sort(([, a], [, b]) => b - a).slice(0, 6).map(([id]) => id);
-    }, [data.incomes]);
-
-    const totalIncome = useMemo(() => {
-        return data.incomes.reduce((acc, curr) => acc + calculateAnnualAmountV2(curr, currencies), 0);
-    }, [data.incomes, currencies]);
-
-    // Calculate total deductions across all income sources
-    const totalDeductions = useMemo(() => {
-        return data.incomes.reduce((acc, curr) => {
-            if (!curr.deductions) return acc;
-            const deductionAmount = (curr.deductions.afp || 0) + (curr.deductions.sfs || 0) + (curr.deductions.isr || 0) + (curr.deductions.others?.reduce((s, o) => s + o.amount, 0) || 0);
-
-            // Annualize based on frequency - ideally this should also respect V2 proportional but we leave it as V1 for deduction simplicity to avoid over-complicating initially, or apply the proportion
-            const annualImpact = calculateAnnualAmountV2({ ...curr, amount: deductionAmount }, currencies);
-            return acc + annualImpact;
-        }, 0);
-    }, [data.incomes, currencies]);
-
-    // Net total is calculated correctly via V2 amounts
-    const netTotalIncome = useMemo(() => {
-        return data.incomes.reduce((acc, income) => {
-            const deductionAmount = income.deductions ? (income.deductions.afp || 0) + (income.deductions.sfs || 0) + (income.deductions.isr || 0) + (income.deductions.others?.reduce((s, o) => s + o.amount, 0) || 0) : 0;
-            const netAmount = income.amount - deductionAmount;
-            return acc + calculateAnnualAmountV2({ ...income, amount: netAmount }, currencies);
-        }, 0);
-    }, [data.incomes, currencies]);
-    const monthlyAvg = useMemo(() => netTotalIncome / 12, [netTotalIncome]);
-
-    // Agrupa versiones de un mismo concepto (ej. aumentos de salario) por conceptId.
-    // Filas sin conceptId se muestran igual que siempre, una por una.
-    const displayIncomes = useMemo(() => {
-        const byConceptId: Record<string, Transaction[]> = {};
-        const standalone: Transaction[] = [];
-        (data.incomes || []).forEach(income => {
-            if (income.conceptId) {
-                (byConceptId[income.conceptId] ||= []).push(income);
-            } else {
-                standalone.push(income);
-            }
-        });
-        const groups = Object.values(byConceptId).map(versions => {
-            const sorted = [...versions].sort((a, b) => (a.validFrom || '').localeCompare(b.validFrom || ''));
-            const active = sorted.find(v => !v.validTo) || sorted[sorted.length - 1];
-            const history = sorted.filter(v => v.id !== active.id);
-            return { active, history };
-        });
-        return [
-            ...standalone.map(income => ({ active: income, history: [] as Transaction[] })),
-            ...groups
-        ];
-    }, [data.incomes]);
-
-    const resetIncomeForm = () => setNewIncome({ name: '', amount: 0, frequency: 'Mensual', category: 'Salario', currency: 'DOP', type: 'income', deductions: { afp: 0, sfs: 0, isr: 0, others: [] }, validFrom: '', validTo: '' });
-
-    const handleAdd = () => {
-        if (!newIncome.name || !newIncome.amount) return;
-
-        // "Registrar cambio de monto": cierra la versión anterior y crea una nueva enlazada por conceptId
-        if (raiseSource) {
-            const effectiveDate = newIncome.validFrom || new Date().toISOString().slice(0, 10);
-            const prevDay = new Date(effectiveDate + 'T12:00:00');
-            prevDay.setDate(prevDay.getDate() - 1);
-            const conceptId = raiseSource.conceptId || raiseSource.id;
-
-            updateTransaction({ ...raiseSource, conceptId, validTo: prevDay.toISOString().slice(0, 10) });
-            addTransaction({
-                id: Date.now().toString(),
-                name: raiseSource.name,
-                amount: Number(newIncome.amount),
-                frequency: newIncome.frequency as Transaction['frequency'],
-                category: raiseSource.category || 'Salario',
-                currency: newIncome.currency as Transaction['currency'],
-                type: 'income',
-                deductions: raiseSource.category === 'Salario' ? newIncome.deductions : undefined,
-                validFrom: effectiveDate,
-                validTo: undefined,
-                conceptId
-            });
-            setRaiseSource(null);
-            setIsAdding(false);
-            resetIncomeForm();
-            return;
-        }
-
-        const transactionData = {
-            name: newIncome.name, amount: Number(newIncome.amount), frequency: newIncome.frequency as Transaction['frequency'],
-            category: newIncome.category || 'Salario', currency: newIncome.currency as Transaction['currency'], type: 'income' as const,
-            deductions: newIncome.category === 'Salario' ? newIncome.deductions : undefined,
-            validFrom: newIncome.validFrom || undefined,
-            validTo: newIncome.validTo || undefined
-        };
-        if (editingId) {
-            updateTransaction({ id: editingId, ...transactionData });
-            setEditingId(null);
-        } else {
-            addTransaction({ id: Date.now().toString(), ...transactionData });
-        }
-        setIsAdding(false);
-        resetIncomeForm();
-    };
-
-    const handleEdit = (income: Transaction) => {
-        setNewIncome({
-            name: income.name, amount: income.amount, frequency: income.frequency,
-            category: income.category || 'Salario', currency: income.currency || 'DOP', type: 'income',
-            deductions: income.deductions || { afp: 0, sfs: 0, isr: 0, others: [] },
-            validFrom: income.validFrom || '',
-            validTo: income.validTo || ''
-        });
-        setEditingId(income.id);
-        setRaiseSource(null);
-        setIsAdding(true);
-    };
-
-    const handleRaise = (income: Transaction) => {
-        setRaiseSource(income);
-        setNewIncome({
-            name: income.name, amount: 0, frequency: income.frequency,
-            category: income.category || 'Salario', currency: income.currency || 'DOP', type: 'income',
-            deductions: income.deductions || { afp: 0, sfs: 0, isr: 0, others: [] },
-            validFrom: '', validTo: ''
-        });
-        setEditingId(null);
-        setIsAdding(true);
-    };
-
-    const toggleExpanded = (conceptId: string) => {
-        setExpandedConcepts(prev => {
-            const next = new Set(prev);
-            if (next.has(conceptId)) next.delete(conceptId); else next.add(conceptId);
-            return next;
-        });
-    };
-
-    const cancelEdit = () => {
-        setIsAdding(false);
-        setEditingId(null);
-        setRaiseSource(null);
-        resetIncomeForm();
-    };
-
-    return (
-        <div className="space-y-6">
-            <div className="flex justify-end">
-                <button
-                    onClick={() => exportToCSV(data.incomes, 'ingresos-2026')}
-                    className="flex items-center gap-2 px-4 py-2 bg-card text-gray-700 dark:text-gray-300 border border-gray-300 dark:border-gray-600 rounded-lg text-sm font-semibold shadow-sm hover:bg-gray-50 dark:hover:bg-gray-700 transition-all mr-2"
-                    aria-label={t('common:export_csv')}
-                >
-                    {t('common:export_csv')}
-                </button>
-                <button
-                    onClick={onPrint}
-                    className="flex items-center gap-2 px-4 py-2 bg-theme-gold text-slate-900 border border-theme-gold rounded-lg text-sm font-semibold shadow-sm hover:bg-yellow-500 transition-all mr-2"
-                    aria-label="Imprimir Reporte"
-                >
-                    <Printer size={18} />
-                </button>
-                <button
-                    onClick={() => {
-                        setEditingId(null);
-                        setNewIncome({ name: '', amount: 0, frequency: 'Mensual', category: 'Salario', currency: 'DOP', type: 'income' });
-                        setIsAdding(true);
-                    }}
-                    className="flex items-center gap-2 px-4 py-2 bg-success text-white rounded-lg text-sm font-semibold shadow-lg hover:bg-green-700 transition-all"
-                    aria-label={t('cashflow:new_income')}
-                >
-                    <Plus size={18} aria-hidden="true" /> {t('cashflow:new_income')}
-                </button>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                <StatCard label={t('cashflow:net_annual_income')} value={netTotalIncome} icon={TrendingUp} bg="bg-white dark:bg-black/20" />
-                <StatCard label={t('cashflow:monthly_average')} value={monthlyAvg} icon={Calendar} bg="bg-white dark:bg-black/20" />
-                <StatCard label={t('cashflow:deductions')} value={totalDeductions} icon={TrendingUp} isNegative bg="bg-white dark:bg-black/20" />
-            </div>
-
-            {/* List */}
-            <div className="bg-white dark:bg-black/20 backdrop-blur-xl rounded-xl shadow-sm border border-border overflow-hidden">
-                <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse">
-                        <thead>
-                            <tr className="bg-gray-50 dark:bg-gray-800/50 text-xs uppercase tracking-wider text-gray-500 dark:text-gray-400 font-semibold border-b border-border">
-                                <th className="px-6 py-4">{t('common:concept')}</th>
-                                <th className="px-6 py-4">{t('common:frequency')}</th>
-                                <th className="px-6 py-4 text-right">{t('common:amount')}</th>
-                                <th className="px-6 py-4 text-right">{t('cashflow:annual_impact')}</th>
-                                <th className="px-6 py-4 text-center">{t('common:actions')}</th>
-                            </tr>
-                        </thead>
-                        <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
-                            {displayIncomes.map(({ active: income, history }) => {
-                                const Icon = getCategoryIcon(income.category, 'income');
-                                const totalDeductions = income.deductions ? (income.deductions.afp || 0) + (income.deductions.sfs || 0) + (income.deductions.isr || 0) + (income.deductions.others?.reduce((s, o) => s + o.amount, 0) || 0) : 0;
-                                const netAmount = income.amount - totalDeductions;
-                                const conceptKey = income.conceptId || income.id;
-                                const isExpanded = expandedConcepts.has(conceptKey);
-
-                                return (
-                                    <React.Fragment key={income.id}>
-                                        <tr className="hover:bg-gray-50 dark:hover:bg-gray-800/30 transition-colors group">
-                                            <td className="px-6 py-4 flex items-center gap-3">
-                                                {history.length > 0 ? (
-                                                    <button onClick={() => toggleExpanded(conceptKey)} aria-label={isExpanded ? 'Ocultar historial' : 'Ver historial'} className="text-gray-400 hover:text-gray-600 shrink-0">
-                                                        {isExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-                                                    </button>
-                                                ) : <span className="w-4 shrink-0" />}
-                                                <div className="w-10 h-10 rounded-full bg-green-100 dark:bg-green-900/30 flex items-center justify-center text-success dark:text-green-300 group-hover:scale-110 transition-transform shrink-0">
-                                                    <Icon size={18} />
-                                                </div>
-                                                <div>
-                                                    <div className="font-medium text-text">
-                                                        {income.name}
-                                                        {history.length > 0 && (
-                                                            <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300">
-                                                                {history.length + 1} versiones
-                                                            </span>
-                                                        )}
-                                                        {history.length === 0 && (income.validFrom || income.validTo) && (
-                                                            <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-300">
-                                                                Temporal
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                    <div className="text-xs text-gray-500">{income.category || 'Varios'}{income.validFrom ? ` · vigente desde ${income.validFrom}` : ''}</div>
-                                                </div>
-                                            </td>
-                                            <td className="px-6 py-4"><span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300">{income.frequency}</span></td>
-                                            <td className="px-6 py-4 text-right font-medium text-text">
-                                                {formatCurrency(netAmount, income.currency || 'DOP')}
-                                                {totalDeductions > 0 && <div className="text-xs text-gray-400 line-through">{formatCurrency(income.amount)}</div>}
-                                            </td>
-                                            <td className="px-6 py-4 text-right font-bold text-success dark:text-green-400">{formatCurrency(calculateAnnualAmountV2({ ...income, amount: netAmount }, currencies))}</td>
-                                            <td className="px-6 py-4 text-center whitespace-nowrap">
-                                                <button onClick={() => handleRaise(income)} aria-label={`Registrar cambio de monto para ${income.name}`} title="Registrar cambio de monto" className="text-gray-400 hover:text-success mr-2 p-2 rounded-full hover:bg-green-50 dark:hover:bg-green-900/20 transition-all"><ArrowUpRight size={18} aria-hidden="true" /></button>
-                                                <button onClick={() => handleEdit(income)} aria-label={`${t('common:edit')} ${income.name}`} className="text-gray-400 hover:text-blue-500 mr-2 p-2 rounded-full hover:bg-blue-50 dark:hover:bg-blue-900/20 transition-all"><Pencil size={18} aria-hidden="true" /></button>
-                                                <button onClick={() => removeTransaction(income.id)} aria-label={`${t('common:delete')} ${income.name}`} className="text-gray-400 hover:text-error p-2 rounded-full hover:bg-red-50 dark:hover:bg-red-900/20 transition-all"><Trash2 size={18} aria-hidden="true" /></button>
-                                            </td>
-                                        </tr>
-                                        {isExpanded && history.map(version => (
-                                            <tr key={version.id} className="bg-gray-50/50 dark:bg-gray-800/20 text-gray-500 dark:text-gray-400">
-                                                <td className="px-6 py-2 pl-16 text-sm">
-                                                    {version.validFrom || '—'} a {version.validTo || '—'}
-                                                </td>
-                                                <td className="px-6 py-2 text-sm">{version.frequency}</td>
-                                                <td className="px-6 py-2 text-right text-sm">{formatCurrency(version.amount, version.currency || 'DOP')}</td>
-                                                <td className="px-6 py-2 text-right text-sm">{formatCurrency(calculateAnnualAmountV2(version, currencies))}</td>
-                                                <td className="px-6 py-2 text-center">
-                                                    <button onClick={() => removeTransaction(version.id)} aria-label={`${t('common:delete')} versión`} className="text-gray-400 hover:text-error p-1.5 rounded-full hover:bg-red-50 dark:hover:bg-red-900/20 transition-all"><Trash2 size={14} aria-hidden="true" /></button>
-                                                </td>
-                                            </tr>
-                                        ))}
-                                        {totalDeductions > 0 && income.deductions && (
-                                            <tr className="bg-gray-50/50 dark:bg-gray-800/20">
-                                                <td colSpan={5} className="px-6 py-2">
-                                                    <div className="flex flex-wrap gap-3 text-xs">
-                                                        {income.deductions.afp > 0 && (
-                                                            <div className="flex items-center gap-1.5 text-gray-600 dark:text-gray-400">
-                                                                <div className="w-5 h-5 rounded bg-red-100 dark:bg-red-900/30 flex items-center justify-center">
-                                                                    <TrendingDown size={12} className="text-red-600" />
-                                                                </div>
-                                                                <span className="font-medium">AFP:</span>
-                                                                <span className="text-error">{formatCurrency(income.deductions.afp)}</span>
-                                                            </div>
-                                                        )}
-                                                        {income.deductions.sfs > 0 && (
-                                                            <div className="flex items-center gap-1.5 text-gray-600 dark:text-gray-400">
-                                                                <div className="w-5 h-5 rounded bg-red-100 dark:bg-red-900/30 flex items-center justify-center">
-                                                                    <HeartPulse size={12} className="text-red-600" />
-                                                                </div>
-                                                                <span className="font-medium">SFS:</span>
-                                                                <span className="text-error">{formatCurrency(income.deductions.sfs)}</span>
-                                                            </div>
-                                                        )}
-                                                        {income.deductions.isr && income.deductions.isr > 0 && (
-                                                            <div className="flex items-center gap-1.5 text-gray-600 dark:text-gray-400">
-                                                                <div className="w-5 h-5 rounded bg-red-100 dark:bg-red-900/30 flex items-center justify-center">
-                                                                    <CreditCard size={12} className="text-red-600" />
-                                                                </div>
-                                                                <span className="font-medium">ISR:</span>
-                                                                <span className="text-error">{formatCurrency(income.deductions.isr)}</span>
-                                                            </div>
-                                                        )}
-                                                        {income.deductions.others?.map((other, idx) => (
-                                                            <div key={idx} className="flex items-center gap-1.5 text-gray-600 dark:text-gray-400">
-                                                                <div className="w-5 h-5 rounded bg-red-100 dark:bg-red-900/30 flex items-center justify-center">
-                                                                    <Shirt size={12} className="text-red-600" />
-                                                                </div>
-                                                                <span className="font-medium">{other.label}:</span>
-                                                                <span className="text-error">{formatCurrency(other.amount)}</span>
-                                                            </div>
-                                                        ))}
-                                                    </div>
-                                                </td>
-                                            </tr>
-                                        )}
-                                    </React.Fragment>
-                                );
-                            })}
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-
-            {/* Modal */}
-            {isAdding && (
-                <Modal
-                    title={raiseSource ? `Registrar cambio de monto: ${raiseSource.name}` : (editingId ? t('cashflow:edit_income') : t('cashflow:new_income'))}
-                    onClose={cancelEdit}
-                    onSave={handleAdd}
-                    saveLabel={raiseSource ? 'Registrar' : t('common:save')}
-                    color="green"
-                >
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                        <div className="space-y-4">
-                            {raiseSource && (
-                                <div className="p-3 rounded-xl bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 text-sm text-green-700 dark:text-green-300">
-                                    Nueva versión de <strong>{raiseSource.name}</strong>. La versión anterior se cerrará automáticamente en la fecha "Válido Desde" que indiques.
-                                </div>
-                            )}
-                            <SectionCard title="Datos Básicos" icon={FileText}>
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                    <InputGroup label={t('common:concept')}>
-                                        <input type="text" disabled={!!raiseSource} className="w-full p-3 rounded-xl border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700/50 dark:text-white outline-none focus:ring-2 focus:ring-green-500 disabled:opacity-60" value={newIncome.name} onChange={e => setNewIncome({ ...newIncome, name: e.target.value })} autoFocus placeholder="Ej. Salario" />
-                                    </InputGroup>
-                                    <InputGroup label={t('common:amount')}>
-                                        <div className="flex gap-2">
-                                            <input type="number" className="w-full p-3 rounded-xl border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700/50 dark:text-white outline-none focus:ring-2 focus:ring-green-500" value={newIncome.amount || ''} onChange={e => setNewIncome({ ...newIncome, amount: parseFloat(e.target.value) })} placeholder="0.00" />
-                                            <select className="p-3 rounded-xl border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700/50 dark:text-white outline-none font-bold" value={newIncome.currency || 'DOP'} onChange={e => setNewIncome({ ...newIncome, currency: e.target.value as any })}>
-                                                <option value="DOP">DOP</option><option value="USD">USD</option><option value="EUR">EUR</option>
-                                            </select>
-                                        </div>
-                                    </InputGroup>
-                                </div>
-                            </SectionCard>
-
-                            <SectionCard title="Frecuencia y Vigencia" icon={CalendarClock}>
-                                <div className="flex bg-white dark:bg-gray-700 p-1 rounded-xl mb-3">
-                                    {['Mensual', 'Trimestral', 'Anual'].map((freq) => (
-                                        <button key={freq} onClick={() => setNewIncome({ ...newIncome, frequency: freq as any })} className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${newIncome.frequency === freq ? 'bg-gray-100 dark:bg-gray-600 text-slate-900 dark:text-white shadow-sm' : 'text-gray-500 dark:text-gray-400'}`}>{freq}</button>
-                                    ))}
-                                </div>
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                    <InputGroup label={raiseSource ? 'Vigente Desde' : 'Válido Desde (Opcional)'}>
-                                        <DatePicker value={newIncome.validFrom || ''} onChange={date => setNewIncome({ ...newIncome, validFrom: date })} />
-                                    </InputGroup>
-                                    <InputGroup label="Válido Hasta (Opcional)">
-                                        <DatePicker value={newIncome.validTo || ''} onChange={date => setNewIncome({ ...newIncome, validTo: date })} />
-                                    </InputGroup>
-                                </div>
-                            </SectionCard>
-
-                        {newIncome.category === 'Salario' && (
-                            <SectionCard title="Deducciones de Ley (RD)" icon={ShieldCheck}>
-                                <div className="grid grid-cols-2 gap-3">
-                                    <InputGroup label="AFP (2.87%)">
-                                        <div className="relative">
-                                            <input type="number" className="w-full p-2 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg text-sm"
-                                                value={newIncome.deductions?.afp || 0}
-                                                onChange={e => setNewIncome({ ...newIncome, deductions: { ...newIncome.deductions!, afp: parseFloat(e.target.value) } })}
-                                            />
-                                            <button onClick={() => setNewIncome({ ...newIncome, deductions: { ...newIncome.deductions!, afp: Number(((newIncome.amount || 0) * SUGGESTED_RATES.AFP).toFixed(2)) } })} className="absolute right-1 top-1 text-[10px] bg-blue-100 text-blue-700 px-1 rounded">Auto</button>
-                                        </div>
-                                    </InputGroup>
-                                    <InputGroup label="SFS (3.04%)">
-                                        <div className="relative">
-                                            <input type="number" className="w-full p-2 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg text-sm"
-                                                value={newIncome.deductions?.sfs || 0}
-                                                onChange={e => setNewIncome({ ...newIncome, deductions: { ...newIncome.deductions!, sfs: parseFloat(e.target.value) } })}
-                                            />
-                                            <button onClick={() => setNewIncome({ ...newIncome, deductions: { ...newIncome.deductions!, sfs: Number(((newIncome.amount || 0) * SUGGESTED_RATES.SFS).toFixed(2)) } })} className="absolute right-1 top-1 text-[10px] bg-blue-100 text-blue-700 px-1 rounded">Auto</button>
-                                        </div>
-                                    </InputGroup>
-                                    <InputGroup label="ISR (2025)">
-                                        <div className="relative">
-                                            <input type="number" className="w-full p-2 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg text-sm"
-                                                value={newIncome.deductions?.isr || 0}
-                                                onChange={e => setNewIncome({ ...newIncome, deductions: { ...newIncome.deductions!, isr: parseFloat(e.target.value) } })}
-                                            />
-                                            <button onClick={() => {
-                                                const amount = newIncome.amount || 0;
-                                                let monthlyTaxable = amount;
-
-                                                // Normalize to monthly for ISR calculation table (which is based on monthly income)
-                                                if (newIncome.frequency === 'Anual') monthlyTaxable = amount / 12;
-                                                else if (newIncome.frequency === 'Trimestral') monthlyTaxable = amount / 3;
-
-                                                const currentDeductions = newIncome.deductions || { afp: 0, sfs: 0, isr: 0, others: [] };
-                                                const deductionsAlready = (currentDeductions.afp || 0) + (currentDeductions.sfs || 0);
-
-                                                const taxable = monthlyTaxable - deductionsAlready;
-                                                const isr = calculateISR(taxable > 0 ? taxable : 0);
-
-                                                setNewIncome({ ...newIncome, deductions: { ...currentDeductions, isr: Number(isr.toFixed(2)) } })
-                                            }} className="absolute right-1 top-1 text-[10px] bg-blue-100 text-blue-700 px-1 rounded">Auto</button>
-                                        </div>
-                                    </InputGroup>
-                                </div>
-
-                                <div className="space-y-2">
-                                    <div className="flex justify-between items-center">
-                                        <label className="text-xs font-bold text-gray-500 uppercase">Otras Deducciones</label>
-                                        <button onClick={() => {
-                                            const others = newIncome.deductions?.others || [];
-                                            setNewIncome({ ...newIncome, deductions: { ...newIncome.deductions!, others: [...others, { label: '', amount: 0 }] } });
-                                        }} className="text-xs text-blue-600 font-bold hover:underline">+ Agregar</button>
-                                    </div>
-                                    <div className="space-y-2">
-                                        {newIncome.deductions?.others?.map((other, idx) => (
-                                            <div key={idx} className="flex gap-2">
-                                                <input type="text" placeholder="Concepto" className="flex-1 p-2 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg text-sm" value={other.label} onChange={e => {
-                                                    const newOthers = [...(newIncome.deductions?.others || [])];
-                                                    newOthers[idx].label = e.target.value;
-                                                    setNewIncome({ ...newIncome, deductions: { ...newIncome.deductions!, others: newOthers } });
-                                                }} />
-                                                <input type="number" placeholder="Monto" className="w-24 p-2 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg text-sm" value={other.amount} onChange={e => {
-                                                    const newOthers = [...(newIncome.deductions?.others || [])];
-                                                    newOthers[idx].amount = parseFloat(e.target.value);
-                                                    setNewIncome({ ...newIncome, deductions: { ...newIncome.deductions!, others: newOthers } });
-                                                }} />
-                                                <button onClick={() => {
-                                                    const newOthers = newIncome.deductions?.others?.filter((_, i) => i !== idx);
-                                                    setNewIncome({ ...newIncome, deductions: { ...newIncome.deductions!, others: newOthers } });
-                                                }} className="text-red-500 hover:text-red-700"><Trash2 size={16} /></button>
-                                            </div>
-                                        ))}
-                                    </div>
-                                </div>
-
-                                <div className="pt-2 border-t border-gray-200 dark:border-gray-700 space-y-1.5">
-                                    <div className="flex justify-between items-center">
-                                        <span className="text-sm font-bold text-gray-600 dark:text-gray-400">Salario Neto Estimado:</span>
-                                        <span className="text-lg font-bold text-success">
-                                            {formatCurrency((newIncome.amount || 0) - ((newIncome.deductions?.afp || 0) + (newIncome.deductions?.sfs || 0) + (newIncome.deductions?.isr || 0) + (newIncome.deductions?.others?.reduce((a, b) => a + b.amount, 0) || 0)))}
-                                        </span>
-                                    </div>
-                                    <div className="flex justify-between items-center">
-                                        <span className="text-xs text-gray-500 uppercase font-semibold">Impacto Anual Estimado</span>
-                                        <span className="text-sm font-bold text-success">{formatCurrency(estimateAnnualImpact(newIncome, currencies))}</span>
-                                    </div>
-                                </div>
-                            </SectionCard>
-                        )}
-                        </div>
-                        <div className="space-y-5">
-                            <SummaryPreview draft={newIncome} currencies={currencies} accent="green" totalForShare={netTotalIncome} />
-                            <SectionCard title="Categoría" icon={Tag}>
-                                <CategoryPicker
-                                    categories={CATEGORIES}
-                                    value={newIncome.category}
-                                    onChange={id => setNewIncome({ ...newIncome, category: id })}
-                                    recentIds={recentCategoryIds}
-                                    disabled={!!raiseSource}
-                                    accent="green"
-                                />
-                            </SectionCard>
-                        </div>
-                    </div>
-                </Modal>
-            )}
-
-        </div>
-    );
-};
-
-// --- EXPENSES VIEW ---
-const ExpensesView: React.FC = () => {
-    const { t } = useTranslation(['cashflow', 'common']);
-    const { data, addTransaction, removeTransaction, updateTransaction, currencies } = useData();
-    const [isAdding, setIsAdding] = useState(false);
-    const [editingId, setEditingId] = useState<string | null>(null);
-    const [newExpense, setNewExpense] = useState<Partial<Transaction>>({
-        name: '', amount: 0, frequency: 'Mensual', category: 'General', currency: 'DOP', type: 'expense', validFrom: '', validTo: ''
-    });
-
-    const totalMonthly = useMemo(() => {
-        return data.expenses.reduce((acc, curr) => {
-            let amountInDOP = Number(curr.amount);
-            if (currencies && curr.currency) {
-                if (curr.currency === 'USD') amountInDOP *= currencies.usd.rate;
-                else if (curr.currency === 'EUR') amountInDOP *= currencies.eur.rate;
-            }
-            let monthlyImpact = amountInDOP;
-            if (curr.frequency === 'Anual') monthlyImpact = amountInDOP / 12;
-            else if (curr.frequency === 'Trimestral') monthlyImpact = amountInDOP / 3;
-            return acc + monthlyImpact;
-        }, 0);
-    }, [data.expenses, currencies]);
-
-    const totalAnnual = useMemo(() => {
-        return data.expenses.reduce((acc, curr) => acc + calculateAnnualAmountV2(curr, currencies), 0);
-    }, [data.expenses, currencies]);
-
-    const CATEGORIES = EXPENSE_CATEGORIES;
-    const [raiseSource, setRaiseSource] = useState<Transaction | null>(null);
-    const [expandedConcepts, setExpandedConcepts] = useState<Set<string>>(new Set());
-
-    const recentCategoryIds = useMemo(() => {
-        const counts: Record<string, number> = {};
-        (data.expenses || []).forEach(e => { if (e.category) counts[e.category] = (counts[e.category] || 0) + 1; });
-        return Object.entries(counts).sort(([, a], [, b]) => b - a).slice(0, 6).map(([id]) => id);
-    }, [data.expenses]);
-
-    // Agrupa versiones de un mismo concepto (ej. aumento de alquiler, cambio de precio de una suscripción)
-    const displayExpenses = useMemo(() => {
-        const byConceptId: Record<string, Transaction[]> = {};
-        const standalone: Transaction[] = [];
-        (data.expenses || []).forEach(expense => {
-            if (expense.conceptId) {
-                (byConceptId[expense.conceptId] ||= []).push(expense);
-            } else {
-                standalone.push(expense);
-            }
-        });
-        const groups = Object.values(byConceptId).map(versions => {
-            const sorted = [...versions].sort((a, b) => (a.validFrom || '').localeCompare(b.validFrom || ''));
-            const active = sorted.find(v => !v.validTo) || sorted[sorted.length - 1];
-            const history = sorted.filter(v => v.id !== active.id);
-            return { active, history };
-        });
-        return [
-            ...standalone.map(expense => ({ active: expense, history: [] as Transaction[] })),
-            ...groups
-        ];
-    }, [data.expenses]);
-
-    const resetExpenseForm = () => setNewExpense({ name: '', amount: 0, frequency: 'Mensual', category: 'General', currency: 'DOP', type: 'expense', validFrom: '', validTo: '' });
-
-    const handleAdd = () => {
-        if (!newExpense.name || !newExpense.amount) return;
-
-        // "Registrar cambio de monto": cierra la versión anterior y crea una nueva enlazada por conceptId
-        if (raiseSource) {
-            const effectiveDate = newExpense.validFrom || new Date().toISOString().slice(0, 10);
-            const prevDay = new Date(effectiveDate + 'T12:00:00');
-            prevDay.setDate(prevDay.getDate() - 1);
-            const conceptId = raiseSource.conceptId || raiseSource.id;
-
-            updateTransaction({ ...raiseSource, conceptId, validTo: prevDay.toISOString().slice(0, 10) });
-            addTransaction({
-                id: Date.now().toString(),
-                name: raiseSource.name,
-                amount: Number(newExpense.amount),
-                frequency: newExpense.frequency as Transaction['frequency'],
-                category: raiseSource.category || 'General',
-                currency: newExpense.currency as Transaction['currency'],
-                type: 'expense',
-                validFrom: effectiveDate,
-                validTo: undefined,
-                conceptId
-            });
-            setRaiseSource(null);
-            setIsAdding(false);
-            resetExpenseForm();
-            return;
-        }
-
-        const transactionData = {
-            name: newExpense.name, amount: Number(newExpense.amount), frequency: newExpense.frequency as Transaction['frequency'],
-            category: newExpense.category || 'General', currency: newExpense.currency as Transaction['currency'], type: 'expense' as const,
-            validFrom: newExpense.validFrom || undefined,
-            validTo: newExpense.validTo || undefined
-        };
-        if (editingId) {
-            updateTransaction({ id: editingId, ...transactionData });
-            setEditingId(null);
-        } else {
-            addTransaction({ id: Date.now().toString(), ...transactionData });
-        }
-        setIsAdding(false);
-        resetExpenseForm();
-    };
-
-    const handleEdit = (expense: Transaction) => {
-        setNewExpense({
-            name: expense.name, amount: expense.amount, frequency: expense.frequency,
-            category: expense.category || 'General', currency: expense.currency || 'DOP', type: 'expense',
-            validFrom: expense.validFrom || '',
-            validTo: expense.validTo || ''
-        });
-        setEditingId(expense.id);
-        setRaiseSource(null);
-        setIsAdding(true);
-    };
-
-    const handleRaise = (expense: Transaction) => {
-        setRaiseSource(expense);
-        setNewExpense({
-            name: expense.name, amount: 0, frequency: expense.frequency,
-            category: expense.category || 'General', currency: expense.currency || 'DOP', type: 'expense',
-            validFrom: '', validTo: ''
-        });
-        setEditingId(null);
-        setIsAdding(true);
-    };
-
-    const toggleExpanded = (conceptId: string) => {
-        setExpandedConcepts(prev => {
-            const next = new Set(prev);
-            if (next.has(conceptId)) next.delete(conceptId); else next.add(conceptId);
-            return next;
-        });
-    };
-
-    const cancelEdit = () => {
-        setIsAdding(false);
-        setEditingId(null);
-        setRaiseSource(null);
-        resetExpenseForm();
-    };
-
-    return (
-        <div className="space-y-6">
-            <div className="flex justify-end">
-                <button
-                    onClick={() => exportToCSV(data.expenses, 'gastos-2026')}
-                    className="flex items-center gap-2 px-4 py-2 bg-card text-gray-700 dark:text-gray-300 border border-gray-300 dark:border-gray-600 rounded-lg text-sm font-semibold shadow-sm hover:bg-gray-50 dark:hover:bg-gray-700 transition-all mr-2"
-                    aria-label={t('common:export_csv')}
-                >
-                    {t('common:export_csv')}
-                </button>
-                <button
-                    onClick={() => {
-                        setEditingId(null);
-                        setNewExpense({ name: '', amount: 0, frequency: 'Mensual', category: 'General', currency: 'DOP', type: 'expense' });
-                        setIsAdding(true);
-                    }}
-                    className="flex items-center gap-2 px-4 py-2 bg-error text-white rounded-lg text-sm font-semibold shadow-lg hover:bg-red-700 transition-all"
-                    aria-label={t('cashflow:new_expense')}
-                >
-                    <Plus size={18} aria-hidden="true" /> {t('cashflow:new_expense')}
-                </button>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                <div className="bg-white dark:bg-black/20 p-6 rounded-xl border border-border shadow-sm relative overflow-hidden">
-                    <h3 className="text-sm font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider">{t('cashflow:total_monthly')}</h3>
-                    <div className="mt-2 text-3xl font-bold text-text">{formatCurrency(totalMonthly)}</div>
-                    <div className="absolute bottom-0 left-0 right-0 h-1 flex"><div className="w-1/3 bg-green-500"></div><div className="w-1/3 bg-yellow-400"></div><div className="w-1/3 bg-blue-500"></div></div>
-                </div>
-                <StatCard label={t('cashflow:annual_impact')} value={totalAnnual} icon={Calendar} bg="bg-white dark:bg-black/20" />
-                <div className="bg-white dark:bg-black/20 p-6 rounded-xl border border-border shadow-sm">
-                    <h3 className="text-sm font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider">{t('cashflow:major_category')}</h3>
-                    <div className="mt-2 text-3xl font-bold text-text">Transporte</div>
-                    <p className="text-xs text-orange-500 font-bold mt-2">~{(6000 / (totalMonthly || 1) * 100).toFixed(1)}% del presupuesto</p>
-                </div>
-            </div>
-
-            <div className="bg-white dark:bg-black/20 backdrop-blur-xl rounded-xl shadow-sm border border-border overflow-hidden">
-                <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse">
-                        <thead>
-                            <tr className="bg-gray-50 dark:bg-gray-800/50 text-xs uppercase tracking-wider text-gray-500 dark:text-gray-400 font-semibold border-b border-border">
-                                <th className="px-6 py-4">{t('common:category')}</th>
-                                <th className="px-6 py-4 text-right">{t('common:amount')}</th>
-                                <th className="px-6 py-4 text-right">{t('cashflow:projected_annual')}</th>
-                                <th className="px-6 py-4 text-center">{t('common:frequency')}</th>
-                                <th className="px-6 py-4 text-center">{t('common:actions')}</th>
-                            </tr>
-                        </thead>
-                        <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
-                            {displayExpenses.map(({ active: expense, history }) => {
-                                const Icon = getCategoryIcon(expense.category, 'expense');
-                                const conceptKey = expense.conceptId || expense.id;
-                                const isExpanded = expandedConcepts.has(conceptKey);
-                                return (
-                                    <React.Fragment key={expense.id}>
-                                        <tr className="hover:bg-gray-50 dark:hover:bg-gray-800/30 transition-colors group">
-                                            <td className="px-6 py-4 flex items-center gap-3">
-                                                {history.length > 0 ? (
-                                                    <button onClick={() => toggleExpanded(conceptKey)} aria-label={isExpanded ? 'Ocultar historial' : 'Ver historial'} className="text-gray-400 hover:text-gray-600 shrink-0">
-                                                        {isExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-                                                    </button>
-                                                ) : <span className="w-4 shrink-0" />}
-                                                <div className="w-10 h-10 rounded-full bg-red-100 dark:bg-red-900/30 flex items-center justify-center text-error dark:text-red-300 group-hover:scale-110 transition-transform shrink-0">
-                                                    <Icon size={18} />
-                                                </div>
-                                                <div>
-                                                    <div className="font-bold text-text">
-                                                        {expense.name}
-                                                        {history.length > 0 && (
-                                                            <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300">
-                                                                {history.length + 1} versiones
-                                                            </span>
-                                                        )}
-                                                        {history.length === 0 && (expense.validFrom || expense.validTo) && (
-                                                            <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-300">
-                                                                Temporal
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                    <div className="text-xs text-gray-500">{expense.category || 'General'}{expense.validFrom ? ` · vigente desde ${expense.validFrom}` : ''}</div>
-                                                </div>
-                                            </td>
-                                            <td className="px-6 py-4 text-right font-medium text-gray-900 dark:text-gray-100">
-                                                <div>{formatCurrency(expense.amount, expense.currency || 'DOP')}</div>
-                                                {expense.currency && expense.currency !== 'DOP' && <div className="text-xs text-gray-500 font-normal">≈ {formatCurrency(expense.currency === 'USD' ? expense.amount * currencies.usd.rate : expense.amount * currencies.eur.rate)}</div>}
-                                            </td>
-                                            <td className="px-6 py-4 text-right text-gray-500 dark:text-gray-400">{formatCurrency(calculateAnnualAmountV2(expense, currencies))}</td>
-                                            <td className="px-6 py-4 text-center"><span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${expense.frequency === 'Fijo' ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300' : 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-300'}`}>{expense.frequency}</span></td>
-                                            <td className="px-6 py-4 text-center whitespace-nowrap">
-                                                <button onClick={() => handleRaise(expense)} aria-label={`Registrar cambio de monto para ${expense.name}`} title="Registrar cambio de monto" className="text-gray-400 hover:text-error mr-2 p-2 rounded-full hover:bg-red-50 dark:hover:bg-red-900/20 transition-all"><ArrowUpRight size={16} aria-hidden="true" /></button>
-                                                <button onClick={() => handleEdit(expense)} aria-label={`${t('common:edit')} ${expense.name}`} className="text-gray-400 hover:text-blue-500 mr-2 p-2 rounded-full hover:bg-blue-50 dark:hover:bg-blue-900/20 transition-all"><Pencil size={16} aria-hidden="true" /></button>
-                                                <button onClick={() => removeTransaction(expense.id)} aria-label={`${t('common:delete')} ${expense.name}`} className="text-gray-400 hover:text-error p-2 rounded-full hover:bg-red-50 dark:hover:bg-red-900/20 transition-all"><Trash2 size={16} aria-hidden="true" /></button>
-                                            </td>
-                                        </tr>
-                                        {isExpanded && history.map(version => (
-                                            <tr key={version.id} className="bg-gray-50/50 dark:bg-gray-800/20 text-gray-500 dark:text-gray-400">
-                                                <td className="px-6 py-2 pl-16 text-sm">{version.validFrom || '—'} a {version.validTo || '—'}</td>
-                                                <td className="px-6 py-2 text-right text-sm">{formatCurrency(version.amount, version.currency || 'DOP')}</td>
-                                                <td className="px-6 py-2 text-right text-sm">{formatCurrency(calculateAnnualAmountV2(version, currencies))}</td>
-                                                <td className="px-6 py-2 text-center text-sm">{version.frequency}</td>
-                                                <td className="px-6 py-2 text-center">
-                                                    <button onClick={() => removeTransaction(version.id)} aria-label={`${t('common:delete')} versión`} className="text-gray-400 hover:text-error p-1.5 rounded-full hover:bg-red-50 dark:hover:bg-red-900/20 transition-all"><Trash2 size={14} aria-hidden="true" /></button>
-                                                </td>
-                                            </tr>
-                                        ))}
-                                    </React.Fragment>
-                                )
-                            })}
-                        </tbody>
-                        <tfoot className="bg-gray-50 dark:bg-gray-800/50 font-bold text-text border-t border-border text-sm">
-                            <tr>
-                                <td className="px-6 py-4">Total Gasto Mensual Est. (DOP)</td>
-                                <td className="px-6 py-4 text-right text-lg text-error">{formatCurrency(totalMonthly)}</td>
-                                <td className="px-6 py-4 text-right text-gray-600 dark:text-gray-300">{formatCurrency(totalAnnual)}</td>
-                                <td colSpan={2}></td>
-                            </tr>
-                        </tfoot>
-                    </table>
-                </div>
-            </div>
-
-            {/* Modal */}
-            {isAdding && (
-                <Modal
-                    title={raiseSource ? `Registrar cambio de monto: ${raiseSource.name}` : (editingId ? t('cashflow:edit_expense') : t('cashflow:new_expense'))}
-                    onClose={cancelEdit}
-                    onSave={handleAdd}
-                    saveLabel={raiseSource ? 'Registrar' : t('common:save')}
-                    color="red"
-                >
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                        <div className="space-y-4">
-                            {raiseSource && (
-                                <div className="p-3 rounded-xl bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-sm text-red-700 dark:text-red-300">
-                                    Nueva versión de <strong>{raiseSource.name}</strong>. La versión anterior se cerrará automáticamente en la fecha "Válido Desde" que indiques.
-                                </div>
-                            )}
-                            <SectionCard title="Datos Básicos" icon={FileText}>
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                    <InputGroup label={t('common:concept')}>
-                                        <input type="text" disabled={!!raiseSource} className="w-full p-3 rounded-xl border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700/50 dark:text-white outline-none focus:ring-2 focus:ring-red-500 disabled:opacity-60" value={newExpense.name} onChange={e => setNewExpense({ ...newExpense, name: e.target.value })} autoFocus placeholder="Ej. Netflix" />
-                                    </InputGroup>
-                                    <InputGroup label={t('common:amount')}>
-                                        <div className="flex gap-2">
-                                            <input type="number" className="w-full p-3 rounded-xl border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700/50 dark:text-white outline-none focus:ring-2 focus:ring-red-500" value={newExpense.amount || ''} onChange={e => setNewExpense({ ...newExpense, amount: parseFloat(e.target.value) })} placeholder="0.00" />
-                                            <select className="p-3 rounded-xl border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700/50 dark:text-white outline-none font-bold" value={newExpense.currency || 'DOP'} onChange={e => setNewExpense({ ...newExpense, currency: e.target.value as any })}>
-                                                <option value="DOP">DOP</option><option value="USD">USD</option><option value="EUR">EUR</option>
-                                            </select>
-                                        </div>
-                                    </InputGroup>
-                                </div>
-                            </SectionCard>
-
-                            <SectionCard title="Frecuencia y Vigencia" icon={CalendarClock}>
-                                <div className="flex bg-white dark:bg-gray-700 p-1 rounded-xl mb-3">
-                                    {['Mensual', 'Fijo', 'Variable', 'Anual'].map((freq) => (
-                                        <button key={freq} onClick={() => setNewExpense({ ...newExpense, frequency: freq as any })} className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${newExpense.frequency === freq ? 'bg-gray-100 dark:bg-gray-600 text-slate-900 dark:text-white shadow-sm' : 'text-gray-500 dark:text-gray-400'}`}>{freq}</button>
-                                    ))}
-                                </div>
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                    <InputGroup label={raiseSource ? 'Vigente Desde' : 'Válido Desde (Opcional)'}>
-                                        <DatePicker value={newExpense.validFrom || ''} onChange={date => setNewExpense({ ...newExpense, validFrom: date })} />
-                                    </InputGroup>
-                                    <InputGroup label="Válido Hasta (Opcional)">
-                                        <DatePicker value={newExpense.validTo || ''} onChange={date => setNewExpense({ ...newExpense, validTo: date })} />
-                                    </InputGroup>
-                                </div>
-                            </SectionCard>
-                        </div>
-                        <div className="space-y-5">
-                            <SummaryPreview draft={newExpense} currencies={currencies} accent="red" totalForShare={totalAnnual} />
-                            <SectionCard title="Categoría" icon={Tag}>
-                                <CategoryPicker
-                                    categories={CATEGORIES}
-                                    value={newExpense.category}
-                                    onChange={id => setNewExpense({ ...newExpense, category: id })}
-                                    recentIds={recentCategoryIds}
-                                    groups={EXPENSE_CATEGORY_GROUPS}
-                                    disabled={!!raiseSource}
-                                    accent="red"
-                                />
-                            </SectionCard>
-                        </div>
-                    </div>
-                </Modal>
-            )}
-        </div>
-    );
-};
-
-// --- SHARED COMPONENTS ---
-const StatCard: React.FC<StatCardProps> = ({ label, value, icon: Icon, bg, isNegative }) => (
-    <div className={`${bg} p-6 rounded-xl shadow-sm border border-border relative overflow-hidden group`}>
-        <div className={`absolute top-0 right-0 p-4 opacity-5 group-hover:scale-110 transition-transform duration-500`}>
-            <Icon size={80} />
-        </div>
-        <div className="relative z-10">
-            <div className="flex items-center gap-2 text-gray-500 dark:text-gray-400 mb-2">
-                <Icon size={20} />
-                <span className="text-sm font-bold uppercase tracking-wide">{label}</span>
-            </div>
-            <h3 className={`text-3xl font-bold ${isNegative ? 'text-error' : 'text-text'} mt-1`}>
-                {formatCurrency(value)}
-            </h3>
-        </div>
-    </div>
-);
-
-const InputGroup: React.FC<InputGroupProps> = ({ label, children }) => (
-    <div className="space-y-2">
-        <label className="text-xs font-bold text-gray-500 uppercase tracking-wider">{label}</label>
-        {children}
-    </div>
-);
-
-const Modal: React.FC<ModalProps> = ({ title, onClose, onSave, saveLabel, children, color }) => {
-    const { t } = useTranslation('common');
-    return (
-        <div
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
-            role="dialog" aria-modal="true" aria-labelledby="modal-title"
-            onClick={onClose}
-        >
-            <div
-                className="bg-card rounded-2xl shadow-2xl max-w-5xl w-full max-h-[92vh] flex flex-col border border-border overflow-hidden animate-in zoom-in-95 duration-200"
-                onClick={e => e.stopPropagation()}
-            >
-                <div className={`px-8 py-5 border-b border-border flex justify-between items-center bg-gray-50/50 dark:bg-gray-800/50 shrink-0`}>
-                    <h3 id="modal-title" className="text-xl font-bold text-text">{title}</h3>
-                    <button onClick={onClose} aria-label={t('cancel')} className="p-2.5 rounded-full hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-500 transition-colors"><X size={22} aria-hidden="true" /></button>
-                </div>
-                <div className="p-8 overflow-y-auto">{children}</div>
-                <div className="px-8 py-5 bg-gray-50 dark:bg-gray-800/50 border-t border-border flex justify-end gap-3 shrink-0">
-                    <button onClick={onClose} className="px-5 py-2.5 rounded-lg text-sm font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors">{t('cancel')}</button>
-                    <button onClick={onSave} className={`bg-${color}-600 hover:bg-${color}-700 text-white px-7 py-2.5 rounded-lg text-sm font-bold shadow-lg transition-all flex items-center gap-2`}>
-                        <Save size={18} aria-hidden="true" /> {saveLabel}
-                    </button>
-                </div>
-            </div>
         </div>
     );
 };

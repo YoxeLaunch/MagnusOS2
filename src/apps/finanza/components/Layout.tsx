@@ -30,7 +30,7 @@ import { useData } from '../context/DataContext';
 
 const FINANZA_NAV_ITEMS = [
   { path: "/finanza", label: "Centro de Comando", icon: LayoutGrid },
-  { path: "/finanza/flujo", label: "Gestión de Flujo", icon: ArrowLeftRight },
+  { path: "/finanza/flujo", label: "Presupuesto y Flujo", icon: ArrowLeftRight },
   { path: "/finanza/seguimiento", label: "Seguimiento Diario", icon: CalendarDays },
   { path: "/finanza/patrimonio", label: "Patrimonio Global", icon: Wallet },
   { path: "/finanza/mercado", label: "Radar de Mercados", icon: TrendingUp },
@@ -206,7 +206,8 @@ const Sidebar = ({ isDark, toggleTheme }: any) => {
           <NavLink
             to="/finanza/flujo"
             icon={ArrowLeftRight}
-            label="Gestión de Flujo"
+            label="Presupuesto y Flujo"
+            title="Presupuesto y Flujo — Strategic Budget Management & MCAM"
             isActive={location.pathname.includes("/finanza/flujo")}
           />
           <NavLink

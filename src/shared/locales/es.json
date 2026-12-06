@@ -13,7 +13,7 @@
         "date": "Fecha"
     },
     "cashflow": {
-        "title": "Control de Flujo de Caja",
+        "title": "Presupuesto y Flujo",
         "incomes": "Ingresos",
         "expenses": "Gastos",
         "new_income": "Nuevo Ingreso",
