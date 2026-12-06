@@ -198,7 +198,12 @@ export const FundsProvisionsTab: React.FC<Props> = ({ overview, onRefresh }) => 
 
             {/* Funds Grid */}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {(funds || []).map((fund: any) => (
+                {(funds || []).map((fund: any) => {
+                    const activeBudgetCode = overview.budget?.code || '';
+                    const scenarioPlanned = activeBudgetCode && overview.scenarioFundPlans?.[activeBudgetCode]?.[fund.categoryCode] !== undefined
+                        ? overview.scenarioFundPlans[activeBudgetCode][fund.categoryCode]
+                        : (fund.plannedMonthlyContribution || 0);
+                    return (
                     <div key={fund.id} className="p-5 rounded-2xl bg-white dark:bg-neutral-900/70 border border-slate-200 dark:border-white/10 flex flex-col justify-between space-y-4">
                         <div>
                             <div className="flex items-start justify-between gap-2">
@@ -220,7 +225,7 @@ export const FundsProvisionsTab: React.FC<Props> = ({ overview, onRefresh }) => 
                                     {formatCurrency(fund.currentBalance || 0, currency)}
                                 </span>
                                 <span className="text-xs font-mono text-slate-400">
-                                    / {formatCurrency(fund.targetAmount || 0, currency)}
+                                    / {fund.targetAmount > 0 ? formatCurrency(fund.targetAmount, currency) : 'Meta pendiente'}
                                 </span>
                             </div>
 
@@ -230,9 +235,11 @@ export const FundsProvisionsTab: React.FC<Props> = ({ overview, onRefresh }) => 
                                     style={{ width: `${Math.min(100, fund.progressPct || 0)}%` }}
                                 />
                             </div>
-                            <div className="mt-1.5 flex justify-between text-[11px] text-slate-400">
-                                <span>Progreso: {fund.progressPct || 0}%</span>
-                                <span>Aporte plan: {formatCurrency(fund.plannedMonthlyContribution || 0, currency)}/mes</span>
+                            <div className="mt-2 grid grid-cols-2 gap-1 text-[10px] text-slate-500 dark:text-slate-400">
+                                <span>Saldo inicial: <strong className="font-mono">{fiscalYear.openingBalanceProvisional ? 'Pendiente' : formatCurrency(fund.openingBalance || 0, currency)}</strong></span>
+                                <span className="text-right">Aporte escenario: <strong className="font-mono text-sky-600 dark:text-sky-400">{formatCurrency(scenarioPlanned, currency)}/mes</strong></span>
+                                <span>Ejecutado real: <strong className="font-mono">{formatCurrency(fund.currentBalance || 0, currency)}</strong></span>
+                                <span className="text-right">Respaldo: <strong className={fundsSummary?.hasUnbackedFunds ? 'text-amber-500' : 'text-emerald-500'}>{fundsSummary?.hasUnbackedFunds ? 'Parcial' : 'Íntegro'}</strong></span>
                             </div>
                         </div>
 
@@ -257,7 +264,8 @@ export const FundsProvisionsTab: React.FC<Props> = ({ overview, onRefresh }) => 
                             </button>
                         </div>
                     </div>
-                ))}
+                    );
+                })}
             </div>
         </div>
     );

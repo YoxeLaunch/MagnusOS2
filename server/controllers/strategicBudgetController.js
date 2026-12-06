@@ -85,12 +85,50 @@ export const closeAndRolloverFiscalYear = async (req, res) => {
     } catch (err) { handleError(res, err, 'closeAndRolloverFiscalYear'); }
 };
 
+import {
+    TARGET_LABOR_INCOME_2027,
+    ECONOMIC_HYPOTHESES_2027,
+    SCENARIO_FUND_PLANS_2027,
+    PENDING_RECONCILIATION_ITEMS_2027
+} from '../services/budget/budgetPresets2027.js';
+
+export const preview2027Initialization = async (req, res) => {
+    try {
+        const userId = getEffectiveUserId(req);
+        const preview = await StrategicBudgetService.preview2027Initialization(userId);
+        res.json(preview);
+    } catch (err) { handleError(res, err, 'preview2027Initialization'); }
+};
+
+export const getHistoricalBaseline = async (req, res) => {
+    try {
+        const userId = getEffectiveUserId(req);
+        const year = Number(req.query.year || 2026);
+        const baseline = await StrategicBudgetService.getHistoricalBaseline(userId, year);
+        res.json(baseline);
+    } catch (err) { handleError(res, err, 'getHistoricalBaseline'); }
+};
+
 export const initialize2027Blueprint = async (req, res) => {
     try {
         const userId = getEffectiveUserId(req);
         const result = await StrategicBudgetService.initialize2027Blueprint(userId, req.auditCorrelationId);
         res.status(201).json(result);
     } catch (err) { handleError(res, err, 'initialize2027Blueprint'); }
+};
+
+export const updateEconomicScenario = async (req, res) => {
+    try {
+        const userId = getEffectiveUserId(req);
+        const updated = await StrategicBudgetService.updateEconomicScenario(
+            userId,
+            req.params.fyId,
+            req.params.scenarioId,
+            req.body || {},
+            req.auditCorrelationId
+        );
+        res.json(updated);
+    } catch (err) { handleError(res, err, 'updateEconomicScenario'); }
 };
 
 export const compareFiscalYears = async (req, res) => {
@@ -115,7 +153,7 @@ export const getExecutiveOverview = async (req, res) => {
         const { fyId } = req.params;
         const { budgetId, period, incomeTier = 'conservative' } = req.query;
 
-        const [summary, budgets, versions, fundsData, rules, alerts, calendarEvents, mpiRows, scenarios, ecosystem] = await Promise.all([
+        const [summary, budgets, versions, fundsData, rules, alerts, calendarEvents, mpiRows, scenarios, ecosystem, historicalBaseline] = await Promise.all([
             StrategicBudgetService.getExecutionAndForecast(userId, fyId, { budgetId, period, incomeTier }),
             Budget.findAll({ where: { userId, fiscalYearId: fyId }, order: [['is_official', 'DESC'], ['created_at', 'ASC']] }),
             budgetId
@@ -127,7 +165,8 @@ export const getExecutiveOverview = async (req, res) => {
             FinancialCalendarEvent.findAll({ where: { userId, fiscalYearId: fyId }, order: [['event_date', 'ASC']] }),
             BudgetMpiBasket.findAll({ where: { userId, fiscalYearId: fyId }, order: [['category', 'ASC']] }),
             BudgetScenario.findAll({ where: { userId, fiscalYearId: fyId }, order: [['created_at', 'DESC']] }),
-            StrategicBudgetService.getEcosystemIntegrationStatus()
+            StrategicBudgetService.getEcosystemIntegrationStatus(),
+            StrategicBudgetService.getHistoricalBaseline(userId, 2026)
         ]);
 
         const activeBudgetId = summary.budget?.id;
@@ -151,6 +190,9 @@ export const getExecutiveOverview = async (req, res) => {
         });
 
         const mpi = computeMpiIndex(mpiRows.map(m => m.toJSON()));
+        const fyObjectives = Array.isArray(summary.fiscalYear?.objectivesJson) ? summary.fiscalYear.objectivesJson : [];
+        const savedHypotheses = fyObjectives.find(o => o?.id === 'meta-economic-hypotheses-2027')?.hypotheses || ECONOMIC_HYPOTHESES_2027;
+        const savedTargetIncome = fyObjectives.find(o => o?.id === 'obj-target-labor-income') || TARGET_LABOR_INCOME_2027;
 
         res.json({
             ...summary,
@@ -180,7 +222,12 @@ export const getExecutiveOverview = async (req, res) => {
             calendarEvents: calendarEvents.map(c => ({ ...c.toJSON(), amount: fromMinorUnits(c.amountMinor) })),
             mpi,
             scenarios: scenarios.map(s => s.toJSON()),
-            ecosystem
+            ecosystem,
+            historicalBaseline,
+            economicHypotheses: savedHypotheses,
+            targetLaborIncome: savedTargetIncome,
+            scenarioFundPlans: SCENARIO_FUND_PLANS_2027,
+            pendingReconciliation: PENDING_RECONCILIATION_ITEMS_2027
         });
     } catch (err) { handleError(res, err, 'getExecutiveOverview'); }
 };

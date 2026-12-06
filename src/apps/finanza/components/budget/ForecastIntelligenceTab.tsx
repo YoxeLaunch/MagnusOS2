@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import {
-    TrendingUp, Globe, Flame, Plus, Trash2, AlertTriangle, Play, Link as LinkIcon
+    TrendingUp, Globe, Flame, Plus, Trash2, AlertTriangle, Play, Link as LinkIcon, Pencil, Check, History
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { formatCurrency } from '../../utils/calculations';
@@ -14,8 +14,47 @@ interface Props {
 
 export const ForecastIntelligenceTab: React.FC<Props> = ({ overview, onRefresh }) => {
     const toast = useToast();
-    const { fiscalYear, forecast, marketContext, mpi, scenarios, ecosystem } = overview;
+    const { fiscalYear, forecast, marketContext, mpi, scenarios, ecosystem, economicHypotheses, historicalBaseline } = overview;
     const currency = (fiscalYear?.currency || 'DOP') as 'DOP' | 'USD' | 'EUR';
+
+    const [editingScenarioId, setEditingScenarioId] = useState<string | null>(null);
+    const [scenarioDraft, setScenarioDraft] = useState({
+        nationalInflationPct: '',
+        personalInflationMpiPct: '',
+        gasolinePriceDopPerGallon: '',
+        usdDopRate: ''
+    });
+
+    const handleStartEditScenario = (sc: any) => {
+        const a = sc.assumptionsJson || {};
+        setEditingScenarioId(sc.id);
+        setScenarioDraft({
+            nationalInflationPct: String(a.nationalInflationPct ?? ''),
+            personalInflationMpiPct: String(a.personalInflationMpiPct ?? ''),
+            gasolinePriceDopPerGallon: String(a.gasolinePriceDopPerGallon ?? ''),
+            usdDopRate: String(a.usdDopRate ?? '')
+        });
+    };
+
+    const handleSaveScenario = async (scenarioId: string) => {
+        try {
+            await strategicBudgetApi.updateEconomicScenario(fiscalYear.id, scenarioId, {
+                assumptions: {
+                    nationalInflationPct: parseFloat(scenarioDraft.nationalInflationPct) || 0,
+                    personalInflationMpiPct: parseFloat(scenarioDraft.personalInflationMpiPct) || 0,
+                    gasolinePriceDopPerGallon: parseFloat(scenarioDraft.gasolinePriceDopPerGallon) || 0,
+                    usdDopRate: parseFloat(scenarioDraft.usdDopRate) || 0
+                }
+            });
+            setEditingScenarioId(null);
+            toast.success('Hipótesis económica actualizada (separada de observaciones de mercado).');
+            await onRefresh();
+        } catch (err: any) {
+            toast.error(err.message);
+        }
+    };
+
+    const hypothesisScenarios = (scenarios || []).filter((s: any) => s.assumptionsJson?.isPlanningHypothesis);
 
     // MPI Form
     const [mpiForm, setMpiForm] = useState({
@@ -172,10 +211,195 @@ export const ForecastIntelligenceTab: React.FC<Props> = ({ overview, onRefresh }
                         <div className="mt-1 font-mono text-base font-bold text-slate-900 dark:text-white">
                             {marketContext?.fuelPrices?.gasolina_regular ? `RD$${marketContext.fuelPrices.gasolina_regular}/gal` : 'Entrada manual'}
                         </div>
-                        <div className="text-[10px] text-slate-400">Nunca se inventan precios</div>
+                        <div className="text-[10px] text-slate-400">Observación externa separada de hipótesis</div>
                     </div>
                 </div>
             </div>
+
+            {/* Editable 2027 Economic Planning Hypotheses Matrix (Section 5 — Strictly separated from live market actuals) */}
+            <div className="p-5 rounded-2xl bg-white dark:bg-neutral-900/70 border border-slate-200 dark:border-white/10 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <h3 className="text-sm font-serif font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                            Hipótesis de Inteligencia Económica FY {fiscalYear.year} (Editables)
+                            <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-full bg-purple-500/15 text-purple-600 dark:text-purple-400">
+                                Proyectado · No observado
+                            </span>
+                        </h3>
+                        <p className="text-[11px] text-slate-400">
+                            Supuestos editables de planificación. Nunca se sobrescriben automáticamente con observaciones de Radar de Mercados o Garage.
+                        </p>
+                    </div>
+                </div>
+
+                {hypothesisScenarios.length > 0 && (
+                    <div className="overflow-x-auto custom-scrollbar">
+                        <table className="w-full text-xs text-left">
+                            <thead className="bg-slate-50 dark:bg-white/5 text-slate-500 uppercase border-b border-slate-200 dark:border-white/10">
+                                <tr>
+                                    <th className="p-2.5">Escenario</th>
+                                    <th className="p-2.5 text-right">Inflación Nacional</th>
+                                    <th className="p-2.5 text-right">Inflación Personal MPI</th>
+                                    <th className="p-2.5 text-right">Gasolina (RD$/gal)</th>
+                                    <th className="p-2.5 text-right">USD / DOP</th>
+                                    <th className="p-2.5 text-right">Acción</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 dark:divide-white/5">
+                                {hypothesisScenarios.map((sc: any) => {
+                                    const a = sc.assumptionsJson || {};
+                                    const isEditing = editingScenarioId === sc.id;
+                                    return (
+                                        <tr key={sc.id}>
+                                            <td className="p-2.5 font-semibold text-slate-900 dark:text-white">{sc.name}</td>
+                                            <td className="p-2.5 text-right font-mono">
+                                                {isEditing ? (
+                                                    <input type="number" step="0.1" value={scenarioDraft.nationalInflationPct} onChange={e => setScenarioDraft({ ...scenarioDraft, nationalInflationPct: e.target.value })} className="w-20 px-2 py-1 rounded bg-slate-50 dark:bg-black/40 border border-sky-500/50 text-right text-slate-900 dark:text-white" />
+                                                ) : `${a.nationalInflationPct ?? '—'}%`}
+                                            </td>
+                                            <td className="p-2.5 text-right font-mono">
+                                                {isEditing ? (
+                                                    <input type="number" step="0.1" value={scenarioDraft.personalInflationMpiPct} onChange={e => setScenarioDraft({ ...scenarioDraft, personalInflationMpiPct: e.target.value })} className="w-20 px-2 py-1 rounded bg-slate-50 dark:bg-black/40 border border-sky-500/50 text-right text-slate-900 dark:text-white" />
+                                                ) : `${a.personalInflationMpiPct ?? '—'}%`}
+                                            </td>
+                                            <td className="p-2.5 text-right font-mono">
+                                                {isEditing ? (
+                                                    <input type="number" step="1" value={scenarioDraft.gasolinePriceDopPerGallon} onChange={e => setScenarioDraft({ ...scenarioDraft, gasolinePriceDopPerGallon: e.target.value })} className="w-20 px-2 py-1 rounded bg-slate-50 dark:bg-black/40 border border-sky-500/50 text-right text-slate-900 dark:text-white" />
+                                                ) : `RD$${a.gasolinePriceDopPerGallon ?? '—'}`}
+                                            </td>
+                                            <td className="p-2.5 text-right font-mono">
+                                                {isEditing ? (
+                                                    <input type="number" step="0.1" value={scenarioDraft.usdDopRate} onChange={e => setScenarioDraft({ ...scenarioDraft, usdDopRate: e.target.value })} className="w-20 px-2 py-1 rounded bg-slate-50 dark:bg-black/40 border border-sky-500/50 text-right text-slate-900 dark:text-white" />
+                                                ) : `RD$${Number(a.usdDopRate || 0).toFixed(2)}`}
+                                            </td>
+                                            <td className="p-2.5 text-right">
+                                                {isEditing ? (
+                                                    <button type="button" onClick={() => handleSaveScenario(sc.id)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-semibold text-[11px]">
+                                                        <Check size={12} /> Guardar
+                                                    </button>
+                                                ) : (
+                                                    <button type="button" onClick={() => handleStartEditScenario(sc)} aria-label={`Editar ${sc.name}`} className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-slate-400 hover:text-sky-500">
+                                                        <Pencil size={13} />
+                                                    </button>
+                                                )}
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
+
+                {economicHypotheses && (
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                        <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10">
+                            <div className="text-[10px] font-mono uppercase text-purple-500">Vehículo Referencia · Estimado</div>
+                            <div className="mt-1 font-bold text-slate-900 dark:text-white">{economicHypotheses.vehicle?.model}</div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+                                {economicHypotheses.vehicle?.referenceMpg} MPG · {economicHypotheses.vehicle?.estimatedMonthlyKm} km/mes
+                            </div>
+                        </div>
+                        <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10">
+                            <div className="text-[10px] font-mono uppercase text-purple-500">Suscripciones & Telefonía · Estimado</div>
+                            <div className="mt-1 font-bold font-mono text-slate-900 dark:text-white">
+                                US${economicHypotheses.subscriptions?.digitalSubscriptionsUsd}/mes + RD${economicHypotheses.subscriptions?.telephonyDop}
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">Exposición cambiaria USD/DOP editable</div>
+                        </div>
+                        <div className="p-3.5 rounded-xl bg-amber-500/5 border border-amber-500/25">
+                            <div className="text-[10px] font-mono uppercase text-amber-600 dark:text-amber-400">MPI 2026 · Provisional</div>
+                            <div className="mt-1 font-bold font-mono text-amber-600 dark:text-amber-400 text-base">
+                                {economicHypotheses.mpi2026Provisional?.valuePct}% anual
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">Provisional hasta conciliación de diciembre 2026</div>
+                        </div>
+                    </div>
+                )}
+            </div>
+
+            {/* Read-Only 2026 Historical Baseline from Ledger (Section 6 — December excluded from averages) */}
+            {historicalBaseline && (
+                <div className="p-5 rounded-2xl bg-white dark:bg-neutral-900/70 border border-slate-200 dark:border-white/10 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <h3 className="text-sm font-serif font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                                <History size={15} className="text-sky-500" /> Referencia Histórica {historicalBaseline.referenceYear} (Ledger — Solo Lectura)
+                                <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-600 dark:text-sky-400">
+                                    Histórico · {historicalBaseline.totalTransactionsAnalyzed} movs
+                                </span>
+                            </h3>
+                            <p className="text-[11px] text-slate-400">
+                                2026 permanece abierto hasta su conciliación. Diciembre ({historicalBaseline.decemberSummary?.txCount || 0} movs) está marcado como <strong>incompleto</strong> y excluido de promedios y medianas ({historicalBaseline.completeMonthsCount} meses completos).
+                            </p>
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                        <div className="p-3 rounded-xl bg-slate-50 dark:bg-white/5">
+                            <div className="text-slate-400">Promedio / Mediana Ingreso</div>
+                            <div className="mt-1 font-mono font-bold text-emerald-500">
+                                {formatCurrency(historicalBaseline.completePeriodStats?.monthlyAverageIncome || 0, currency)}
+                            </div>
+                            <div className="text-[10px] font-mono text-slate-400">
+                                Mediana: {formatCurrency(historicalBaseline.completePeriodStats?.monthlyMedianIncome || 0, currency)}
+                            </div>
+                        </div>
+                        <div className="p-3 rounded-xl bg-slate-50 dark:bg-white/5">
+                            <div className="text-slate-400">Promedio / Mediana Gasto</div>
+                            <div className="mt-1 font-mono font-bold text-red-500">
+                                {formatCurrency(historicalBaseline.completePeriodStats?.monthlyAverageExpense || 0, currency)}
+                            </div>
+                            <div className="text-[10px] font-mono text-slate-400">
+                                Mediana: {formatCurrency(historicalBaseline.completePeriodStats?.monthlyMedianExpense || 0, currency)}
+                            </div>
+                        </div>
+                        <div className="p-3 rounded-xl bg-slate-50 dark:bg-white/5">
+                            <div className="text-slate-400">Vehicular / Suscripciones</div>
+                            <div className="mt-1 font-mono font-bold text-slate-900 dark:text-white">
+                                {formatCurrency(historicalBaseline.domainSlices?.vehicularTotal || 0, currency)}
+                            </div>
+                            <div className="text-[10px] font-mono text-slate-400">
+                                Suscrip.: {formatCurrency(historicalBaseline.domainSlices?.subscriptionsTotal || 0, currency)} · Incentivos: {formatCurrency(historicalBaseline.domainSlices?.incentivesTotal || 0, currency)}
+                            </div>
+                        </div>
+                        <div className="p-3 rounded-xl bg-slate-50 dark:bg-white/5">
+                            <div className="text-slate-400">Transferencias / Ahorro Reg.</div>
+                            <div className="mt-1 font-mono font-bold text-sky-500">
+                                {formatCurrency(historicalBaseline.totals?.savingsAndInvestments || 0, currency)}
+                            </div>
+                            <div className="text-[10px] font-mono text-slate-400">
+                                Transferencias int.: {formatCurrency(historicalBaseline.totals?.internalTransfers || 0, currency)}
+                            </div>
+                        </div>
+                    </div>
+
+                    {(historicalBaseline.recurringCategories || []).length > 0 && (
+                        <div className="overflow-x-auto custom-scrollbar">
+                            <table className="w-full text-[11px] text-left">
+                                <thead className="text-slate-400 uppercase border-b border-slate-200 dark:border-white/10">
+                                    <tr>
+                                        <th className="py-1.5 pr-3">Categoría Recurrente ({historicalBaseline.referenceYear})</th>
+                                        <th className="py-1.5 px-2 text-right">Meses Activos</th>
+                                        <th className="py-1.5 px-2 text-right">Promedio/mes (sin dic.)</th>
+                                        <th className="py-1.5 pl-2 text-right">Mediana/mes</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100 dark:divide-white/5">
+                                    {historicalBaseline.recurringCategories.slice(0, 8).map((cat: any) => (
+                                        <tr key={cat.category}>
+                                            <td className="py-1.5 pr-3 font-medium text-slate-700 dark:text-slate-200">{cat.category}</td>
+                                            <td className="py-1.5 px-2 text-right font-mono text-slate-400">{cat.activeMonths}</td>
+                                            <td className="py-1.5 px-2 text-right font-mono text-slate-700 dark:text-slate-300">{formatCurrency(cat.monthlyAverage, currency)}</td>
+                                            <td className="py-1.5 pl-2 text-right font-mono text-slate-500">{formatCurrency(cat.monthlyMedian, currency)}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    )}
+                </div>
+            )}
 
             {/* MPI Personal Inflation Index + Deterministic Stress Testing */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

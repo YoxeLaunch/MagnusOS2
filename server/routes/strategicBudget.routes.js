@@ -6,8 +6,10 @@ const router = Router();
 // Fiscal Years Engine
 router.get('/fiscal-years', ctrl.listFiscalYears);
 router.post('/fiscal-years', ctrl.createFiscalYear);
+router.get('/fiscal-years/preview-2027', ctrl.preview2027Initialization);
 router.post('/fiscal-years/initialize-2027', ctrl.initialize2027Blueprint);
 router.get('/fiscal-years/compare', ctrl.compareFiscalYears);
+router.get('/historical-baseline', ctrl.getHistoricalBaseline);
 router.patch('/fiscal-years/:fyId', ctrl.updateFiscalYear);
 router.post('/fiscal-years/:fyId/close-rollover', ctrl.closeAndRolloverFiscalYear);
 
@@ -52,6 +54,7 @@ router.delete('/fiscal-years/:fyId/calendar-events/:eventId', ctrl.deleteCalenda
 router.post('/fiscal-years/:fyId/mpi-items', ctrl.upsertMpiItem);
 router.delete('/fiscal-years/:fyId/mpi-items/:itemId', ctrl.deleteMpiItem);
 router.post('/fiscal-years/:fyId/stress-test', ctrl.runStressTest);
+router.put('/fiscal-years/:fyId/scenarios/:scenarioId', ctrl.updateEconomicScenario);
 router.post('/parametric-preview', ctrl.calculateParametricPreview);
 
 // Alerts & Audit Log
