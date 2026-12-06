@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { CentroComandoHeader } from '../components/CentroComando/CentroComandoHeader';
+import strategicBudgetApi from '../api/strategicBudgetApi';
 import { KPIRowAnual, KPIRowMensual } from '../components/CentroComando/KPICards';
 import { PatrimonioBarChart } from '../components/CentroComando/PatrimonioBarChart';
 import { MarketPulseBar } from '../components/CentroComando/MarketPulseBar';
@@ -8,7 +10,7 @@ import { useCentroComandoData, CentroComandoMode } from '../hooks/useCentroComan
 import { DashboardSkeleton } from '../../../shared/components/Skeleton';
 import { formatCurrency } from '../utils/calculations';
 import { PrintOptionsModal, PrintOptions } from '../components/PrintOptionsModal';
-import { PieChart as PieChartIcon, PiggyBank, ArrowDownRight, Wallet, Target, Calendar, ChevronDown, ChevronUp } from 'lucide-react';
+import { PieChart as PieChartIcon, PiggyBank, ArrowDownRight, Wallet, Target, Calendar, ChevronDown, ChevronUp, AlertTriangle } from 'lucide-react';
 import {
   BarChart,
   Bar,
@@ -39,6 +41,13 @@ export const CentroComando: React.FC = () => {
     const [cicloActivo, setCicloActivo] = useState<string>('');
     const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
     const [showHeatmap, setShowHeatmap] = useState(false);
+    const [budgetAlerts, setBudgetAlerts] = useState<any[]>([]);
+
+    useEffect(() => {
+        strategicBudgetApi.getActiveGlobalAlerts()
+            .then(list => setBudgetAlerts((list || []).filter(a => a.severity === 'critical' || a.severity === 'warning')))
+            .catch(() => setBudgetAlerts([]));
+    }, []);
 
     const { ciclosDisponibles, anualData, mensualData, isLoading } = useCentroComandoData(mode, cicloActivo);
 
@@ -102,6 +111,25 @@ export const CentroComando: React.FC = () => {
                 onClose={() => setIsPrintModalOpen(false)}
                 onPrint={handlePrint}
             />
+
+            {/* Alertas Relevantes de Presupuesto Estratégico (solo si existen activas) */}
+            {budgetAlerts.length > 0 && (
+                <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 text-xs text-amber-700 dark:text-amber-300">
+                        <AlertTriangle size={16} className="shrink-0" />
+                        <span>
+                            <strong>Presupuesto y Flujo ({budgetAlerts.length} {budgetAlerts.length === 1 ? 'alerta relevante' : 'alertas relevantes'}):</strong>{' '}
+                            {budgetAlerts[0].title}
+                        </span>
+                    </div>
+                    <Link
+                        to="/finanza/flujo"
+                        className="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-700 dark:text-amber-200 text-xs font-bold transition-colors"
+                    >
+                        Revisar en Presupuesto y Flujo →
+                    </Link>
+                </div>
+            )}
 
             {/* ========================================================================= */}
             {/* VISTA ANUAL // ESTADO GLOBAL DEL IMPERIO                                  */}

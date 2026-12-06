@@ -5,6 +5,7 @@ import * as ledgerController from '../controllers/ledgerController.js';
 import * as savingsController from '../controllers/savingsController.js';
 import * as importController from '../controllers/importController.js';
 import * as wealthController from '../controllers/wealthController.js';
+import strategicBudgetRoutes from './strategicBudget.routes.js';
 import { verifyJWT } from '../middleware/auth.js';
 import express from 'express';
 
@@ -71,6 +72,11 @@ router.get('/wealth/history', wealthController.getWealthHistory);
 router.post('/wealth/snapshot', wealthController.createWealthSnapshot);
 router.get('/wealth/net-worth', wealthController.getNetWorth);
 router.get('/finanza/wealth/net-worth', wealthController.getNetWorth);
+
+// ========================================
+// STRATEGIC BUDGET & CAPITAL MANAGEMENT (2027-2030+)
+// ========================================
+router.use('/finanza/budget', strategicBudgetRoutes);
 
 // ========================================
 // LEGACY ENDPOINTS (to be deprecated)

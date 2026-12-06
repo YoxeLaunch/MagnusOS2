@@ -20,6 +20,24 @@ import { FuelCatalog, FuelPriceObservation, FuelPolicyWeek, FuelSourceHealth } f
 import { SbBankingMetric, SbSyncRun } from './sbBankingMetric.js';
 import { AdminAuditEvent } from './adminAuditEvent.js';
 import { AuthSession } from './authSession.js';
+import {
+    FiscalYear,
+    Budget,
+    BudgetVersion,
+    FinancialFund,
+    BudgetIncomeItem,
+    BudgetExpenseItem,
+    FundMovement,
+    AllocationRule,
+    BudgetTransactionLink,
+    BudgetClassificationRule,
+    FinancialCalendarEvent,
+    BudgetScenario,
+    BudgetAlert,
+    BudgetAlertThreshold,
+    BudgetMpiBasket,
+    BudgetAuditLog
+} from './strategicBudget.js';
 
 // ========================================
 // Legacy Associations (to be deprecated)
@@ -55,6 +73,15 @@ SavingsGoal.belongsTo(Account, { foreignKey: 'linked_account_id', as: 'linkedAcc
 // FinancialAnomaly -> User
 User.hasMany(FinancialAnomaly, { foreignKey: 'user_id', sourceKey: 'username', as: 'anomalies' });
 FinancialAnomaly.belongsTo(User, { foreignKey: 'user_id', targetKey: 'username', as: 'user' });
+
+// Strategic Budget cross-entity associations (reusing existing Account, SavingsGoal, Category, LedgerTransaction)
+Account.hasMany(FinancialFund, { foreignKey: 'linked_account_id', as: 'financialFunds' });
+FinancialFund.belongsTo(Account, { foreignKey: 'linked_account_id', as: 'linkedAccount' });
+SavingsGoal.hasMany(FinancialFund, { foreignKey: 'linked_savings_goal_id', as: 'financialFunds' });
+FinancialFund.belongsTo(SavingsGoal, { foreignKey: 'linked_savings_goal_id', as: 'linkedSavingsGoal' });
+LedgerTransaction.hasMany(BudgetTransactionLink, { foreignKey: 'ledger_transaction_id', as: 'budgetLinks' });
+BudgetTransactionLink.belongsTo(LedgerTransaction, { foreignKey: 'ledger_transaction_id', as: 'ledgerTransaction' });
+BudgetExpenseItem.belongsTo(Category, { foreignKey: 'category_id', as: 'linkedCategory' });
 
 import { MigrationRunner } from '../services/migrationRunner.js';
 
@@ -189,6 +216,24 @@ export {
     // Administrative audit ledger
     AdminAuditEvent,
     AuthSession,
+
+    // Strategic Budget & Capital Management (Migration 018)
+    FiscalYear,
+    Budget,
+    BudgetVersion,
+    FinancialFund,
+    BudgetIncomeItem,
+    BudgetExpenseItem,
+    FundMovement,
+    AllocationRule,
+    BudgetTransactionLink,
+    BudgetClassificationRule,
+    FinancialCalendarEvent,
+    BudgetScenario,
+    BudgetAlert,
+    BudgetAlertThreshold,
+    BudgetMpiBasket,
+    BudgetAuditLog,
 
     // Helpers
     toMinorUnits,

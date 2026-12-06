@@ -1,32 +1,29 @@
 import { Transaction, CurrencyState } from '../types';
 
 /**
- * @deprecated Use calculateAnnualAmountV2 instead for historical accuracy.
- * Calcula el monto anualizado de una transacción, considerando su frecuencia y moneda.
- * @param t - La transacción a calcular.
- * @param currencies - Estado actual de las divisas para conversión (opcional).
- * @returns El monto anual en DOP.
+ * Returns total periodic deductions for a transaction (AFP + SFS + ISR + others)
+ * without mutating or double-subtracting.
  */
-export const calculateAnnualAmount = (t: Transaction, currencies?: CurrencyState): number => {
-  let netAmount = t.amount;
+export const getTransactionDeductionsTotal = (t: Pick<Transaction, 'deductions'>): number => {
+  if (!t?.deductions) return 0;
+  return (
+    (Number(t.deductions.afp) || 0) +
+    (Number(t.deductions.sfs) || 0) +
+    (Number(t.deductions.isr) || 0) +
+    (t.deductions.others?.reduce((acc, curr) => acc + (Number(curr.amount) || 0), 0) || 0)
+  );
+};
 
-  // Subtract Deductions if present
-  if (t.deductions) {
-    const totalDeductions = (t.deductions.afp || 0) +
-      (t.deductions.sfs || 0) +
-      (t.deductions.isr || 0) +
-      (t.deductions.others?.reduce((acc, curr) => acc + curr.amount, 0) || 0);
-    netAmount = Math.max(0, netAmount - totalDeductions);
+const convertPeriodicToDOP = (amount: number, currency?: string, currencies?: CurrencyState): number => {
+  if (currencies && currency) {
+    if (currency === 'USD') return amount * currencies.usd.rate;
+    if (currency === 'EUR') return amount * currencies.eur.rate;
   }
+  return amount;
+};
 
-  let amountInDOP = netAmount;
-
-  if (currencies && t.currency) {
-    if (t.currency === 'USD') amountInDOP = netAmount * currencies.usd.rate;
-    else if (t.currency === 'EUR') amountInDOP = netAmount * currencies.eur.rate;
-  }
-
-  switch (t.frequency) {
+const annualizeByFrequency = (amountInDOP: number, frequency?: string): number => {
+  switch (frequency) {
     case 'Mensual': return amountInDOP * 12;
     case 'Trimestral': return amountInDOP * 4;
     case 'Anual': return amountInDOP;
@@ -36,61 +33,79 @@ export const calculateAnnualAmount = (t: Transaction, currencies?: CurrencyState
   }
 };
 
-/**
- * Calcula el monto anualizado de una transacción (V2), respetando fechas de validez pura (Historial).
- * Evita romper el histórico del año si cambia.
- * @param t - La transacción a calcular.
- * @param currencies - Estado actual de las divisas.
- * @returns El monto anual en DOP para el año actual.
- */
-export const calculateAnnualAmountV2 = (t: Transaction, currencies?: CurrencyState): number => {
-  // 1. Obtener la base (como V1)
-  const baseAnnual = calculateAnnualAmount(t, currencies);
-
-  // 2. Si no tiene validFrom/validTo o no es Mensual, funciona como V1 temporalmente
-  // (La lógica más avanzada de V2 aplica primordialmente a pagos recurrentes 'Mensual')
-  if (!t.validFrom && !t.validTo) {
-    return baseAnnual;
-  }
-
-  // 3. Lógica Proporcional de Fechas (Año actual)
-  const currentYear = new Date().getFullYear();
+const prorateForYear = (baseAnnual: number, t: Transaction, targetYear: number): number => {
+  if (!t.validFrom && !t.validTo) return baseAnnual;
 
   let startMonth = 0; // 0 = Enero
   let endMonth = 11;  // 11 = Diciembre
 
-  // Nota: se parsean año/mes directo del string "YYYY-MM-DD" (sin pasar por `new Date()`)
-  // porque un Date de solo-fecha se interpreta en UTC medianoche; al leer getMonth()/getFullYear()
-  // en la zona horaria local del navegador, fechas como "2026-02-01" pueden retroceder al mes
-  // anterior en zonas con offset negativo (UTC-3, UTC-4, etc.), rompiendo el prorrateo.
   if (t.validFrom) {
     const [fromYear, fromMonth] = t.validFrom.split('-').map(Number);
-    if (fromYear === currentYear) {
-      startMonth = fromMonth - 1;
-    } else if (fromYear > currentYear) {
-      return 0; // Transacción futura
-    }
+    if (fromYear === targetYear) startMonth = fromMonth - 1;
+    else if (fromYear > targetYear) return 0;
   }
 
   if (t.validTo) {
     const [toYear, toMonth] = t.validTo.split('-').map(Number);
-    if (toYear === currentYear) {
-      endMonth = toMonth - 1;
-    } else if (toYear < currentYear) {
-      return 0; // Transacción expirada en año pasado
-    }
+    if (toYear === targetYear) endMonth = toMonth - 1;
+    else if (toYear < targetYear) return 0;
   }
 
-  // Número de meses activos este año
   const activeMonths = Math.max(0, endMonth - startMonth + 1);
-
   if (t.frequency === 'Mensual' || t.frequency === 'Fijo' || t.frequency === 'Variable') {
-    // Revertimos la multiplicación por 12 y multiplicamos por los activos
-    const monthlyAmount = baseAnnual / 12;
-    return monthlyAmount * activeMonths;
+    return (baseAnnual / 12) * activeMonths;
   }
-
   return baseAnnual;
+};
+
+/**
+ * @deprecated Use calculateAnnualAmountV2 instead for historical accuracy.
+ * Calcula el monto anualizado NETO de una transacción, considerando su frecuencia, deducciones y moneda.
+ */
+export const calculateAnnualAmount = (t: Transaction, currencies?: CurrencyState): number => {
+  const totalDeductions = getTransactionDeductionsTotal(t);
+  const netAmount = Math.max(0, (Number(t.amount) || 0) - totalDeductions);
+  return annualizeByFrequency(convertPeriodicToDOP(netAmount, t.currency, currencies), t.frequency);
+};
+
+/**
+ * Calcula el monto anualizado NETO (V2), respetando fechas de validez para el ejercicio `targetYear`.
+ * NUNCA resta deducciones dos veces.
+ */
+export const calculateAnnualAmountV2 = (
+  t: Transaction,
+  currencies?: CurrencyState,
+  targetYear: number = new Date().getFullYear()
+): number => {
+  const baseAnnual = calculateAnnualAmount(t, currencies);
+  return prorateForYear(baseAnnual, t, targetYear);
+};
+
+/**
+ * Calcula el monto anualizado BRUTO (antes de deducciones) para `targetYear`.
+ */
+export const calculateGrossAnnualAmountV2 = (
+  t: Transaction,
+  currencies?: CurrencyState,
+  targetYear: number = new Date().getFullYear()
+): number => {
+  const baseAnnual = annualizeByFrequency(convertPeriodicToDOP(Number(t.amount) || 0, t.currency, currencies), t.frequency);
+  return prorateForYear(baseAnnual, t, targetYear);
+};
+
+/**
+ * Calcula el monto anualizado de DEDUCCIONES (AFP + SFS + ISR + otras) para `targetYear`.
+ * Corrige el bug crítico que producía RD$0.00 al restar deducciones de sí mismas.
+ */
+export const calculateDeductionsAnnualAmountV2 = (
+  t: Transaction,
+  currencies?: CurrencyState,
+  targetYear: number = new Date().getFullYear()
+): number => {
+  const periodicDeductions = getTransactionDeductionsTotal(t);
+  if (periodicDeductions <= 0) return 0;
+  const baseAnnual = annualizeByFrequency(convertPeriodicToDOP(periodicDeductions, t.currency, currencies), t.frequency);
+  return prorateForYear(baseAnnual, t, targetYear);
 };
 
 /**
