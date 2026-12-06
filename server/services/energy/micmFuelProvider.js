@@ -217,9 +217,11 @@ export class MicmFuelProvider {
             const allObservations = [...liquidFuels, gasNaturalObservation];
 
             // 5. Política semanal y subsidio total oficial informado
-            // Para la semana 03-09 Octubre 2026, el comunicado oficial del Gobierno y MICM
-            // fijó un subsidio extraordinario de RD$ 1,490.9 millones.
-            const totalSubsidyDop = 1490900000; // RD$ 1,490.9 MM
+            const totalSubsidyDop = 1490900000; // RD$ 1,490.9 MM referencia
+            const hasIncreases = allObservations.some(o => (o.changeDop || 0) > 0);
+            const notes = hasIncreases
+                ? 'El Gobierno Dominicano dispuso subsidios extraordinarios para mitigar el impacto de las cotizaciones internacionales, aplicando ajustes en gasolinas y gasoil y contención en GLP.'
+                : 'El Gobierno Dominicano dispuso subsidios extraordinarios para mitigar las alzas internacionales en combustibles refinados y mantener sin variación los precios de venta al público.';
 
             const policyWeek = {
                 id: `WEEK-${periodMeta.validFrom}-${periodMeta.validTo}`,
@@ -228,7 +230,7 @@ export class MicmFuelProvider {
                 publishedAt: periodMeta.publishedAt,
                 totalSubsidyDop,
                 usdDopReference: periodMeta.exchangeRate || 59.69,
-                governmentNotes: 'El Gobierno Dominicano dispuso subsidios extraordinarios para mitigar las alzas internacionales en combustibles refinados y mantener sin variación los precios de venta al público.',
+                governmentNotes: notes,
                 source: 'MICM / Presidencia',
                 sourceBulletinUrl: pdfUrl,
                 metadata: {
@@ -397,40 +399,81 @@ export class MicmFuelProvider {
     #parseLiquidFuelsFromPdf(text, periodMeta) {
         const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
 
-        const parseNumbersUnderLabel = (label) => {
-            const idx = lines.findIndex(l => {
-                const lower = l.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
-                const target = label.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
-                if (target === 'avtur') return lower === 'avtur';
-                return lower === target || lower.startsWith(target);
-            });
-            if (idx === -1) return null;
-            const nums = [];
-            for (let i = idx + 1; i < idx + 15; i++) {
-                const line = lines[i];
-                if (/^[A-Za-z]/.test(line)) break;
-                const clean = line.replace(/[()]/g, '').trim();
-                const val = parseFloat(clean);
-                if (!isNaN(val)) nums.push(line.includes('(') ? -val : val);
+        const parseNumbersFromLine = (line) => {
+            const trimmed = line.trim();
+            if (!trimmed) return [];
+            if (/^\(?\d+(?:\.\d+)?\)?$/.test(trimmed)) {
+                const isParen = trimmed.startsWith('(') && trimmed.endsWith(')');
+                const val = parseFloat(trimmed.replace(/[()]/g, ''));
+                return [isParen ? -val : val];
             }
-            return nums;
+            const tokens = [];
+            const chunkRegex = /(\([^)]+\)|[^\(\)]+)/g;
+            const chunks = trimmed.match(chunkRegex) || [trimmed];
+            for (const chunk of chunks) {
+                const isParen = chunk.startsWith('(') && chunk.endsWith(')');
+                let clean = chunk.replace(/[()]/g, '').trim();
+                clean = clean.replace(/^[A-Za-z\s]+/, '').replace(/[A-Za-z\s]+$/, '');
+                if (!clean) continue;
+                const spaceParts = clean.split(/\s+/);
+                for (const sp of spaceParts) {
+                    if (!sp) continue;
+                    const dotParts = sp.split('.');
+                    if (dotParts.length <= 2) {
+                        const val = parseFloat(sp);
+                        if (!isNaN(val)) tokens.push(isParen ? -val : val);
+                    } else {
+                        // Múltiples números concatenados (ej: 71.8533.7816.5927.076.68367.10)
+                        let currentInt = dotParts[0];
+                        for (let i = 1; i < dotParts.length - 1; i++) {
+                            const dec = dotParts[i].slice(0, 2);
+                            const nextInt = dotParts[i].slice(2);
+                            const val = parseFloat(currentInt + '.' + dec);
+                            if (!isNaN(val)) tokens.push(isParen ? -val : val);
+                            currentInt = nextInt;
+                        }
+                        const lastDec = dotParts[dotParts.length - 1];
+                        const lastVal = parseFloat(currentInt + '.' + lastDec);
+                        if (!isNaN(lastVal)) tokens.push(isParen ? -lastVal : lastVal);
+                    }
+                }
+            }
+            return tokens;
         };
 
         const fuelConfigs = [
-            { id: 'gasoline_premium', label: 'Gasolina Premium', unit: 'RD$/gal', fallbackPrice: 353.10 },
-            { id: 'gasoline_regular', label: 'Gasolina Regular', unit: 'RD$/gal', fallbackPrice: 317.50 },
-            { id: 'diesel_regular', label: 'Gasoil Regular', unit: 'RD$/gal', fallbackPrice: 270.80 },
-            { id: 'diesel_optimo', label: 'Gasoil Optimo', unit: 'RD$/gal', fallbackPrice: 306.10 },
-            { id: 'avtur', label: 'Avtur', unit: 'RD$/gal', fallbackPrice: 333.65 },
-            { id: 'kerosene', label: 'Kerosene', unit: 'RD$/gal', fallbackPrice: 380.10 },
-            { id: 'fuel_oil_6', label: 'Fuel Oil', unit: 'RD$/gal', fallbackPrice: 180.76 },
-            { id: 'fuel_oil_1s', label: 'Fuel Oil 1% Azufre', unit: 'RD$/gal', fallbackPrice: 212.75 }
+            { id: 'gasoline_premium', label: 'Gasolina Premium', matcher: l => /^Gasolina\s+Premium/i.test(l), unit: 'RD$/gal', fallbackPrice: 353.10 },
+            { id: 'gasoline_regular', label: 'Gasolina Regular', matcher: l => /^Gasolina\s+Regular/i.test(l), unit: 'RD$/gal', fallbackPrice: 317.50 },
+            { id: 'diesel_regular', label: 'Gasoil Regular', matcher: l => /^Gasoil\s+Regular(?!\s+EGP)/i.test(l), unit: 'RD$/gal', fallbackPrice: 270.80 },
+            { id: 'diesel_optimo', label: 'Gasoil Optimo', matcher: l => /^Gasoil\s+[OÓ]ptimo/i.test(l), unit: 'RD$/gal', fallbackPrice: 306.10 },
+            { id: 'avtur', label: 'Avtur', matcher: l => /^Avtur(?!\s*[\d.]*%\s*$)/i.test(l) && !l.includes('%'), unit: 'RD$/gal', fallbackPrice: 333.65 },
+            { id: 'kerosene', label: 'Kerosene', matcher: l => /^Kerosene/i.test(l), unit: 'RD$/gal', fallbackPrice: 380.10 },
+            { id: 'fuel_oil_6', label: 'Fuel Oil', matcher: l => /^Fuel\s+Oil(?!\s*(?:1%|EGP))/i.test(l), unit: 'RD$/gal', fallbackPrice: 180.76 },
+            { id: 'fuel_oil_1s', label: 'Fuel Oil 1% Azufre', matcher: l => /^Fuel\s+Oil\s+1%\s+Azufre(?!\s*EGP)/i.test(l), unit: 'RD$/gal', fallbackPrice: 212.75 }
         ];
 
         const observations = [];
 
         for (const conf of fuelConfigs) {
-            const nums = parseNumbersUnderLabel(conf.label) || [];
+            const idx = lines.findIndex(l => conf.matcher(l));
+            const nums = [];
+
+            if (idx !== -1) {
+                const line0 = lines[idx];
+                const matchEndNum = line0.match(/(\d+\.\d+)$/);
+                if (matchEndNum) {
+                    nums.push(parseFloat(matchEndNum[1]));
+                }
+
+                for (let i = idx + 1; i < idx + 15; i++) {
+                    const line = lines[i];
+                    if (!line) continue;
+                    if (/^(Gasolina|Gasoil|Avtur|Kerosene|Fuel Oil|Gas Licuado|Cilindros|Tasa de Cambio|IMPUESTOS|BONOGAS|TIPO|PRECIO)/i.test(line)) {
+                        break;
+                    }
+                    nums.push(...parseNumbersFromLine(line));
+                }
+            }
             
             // Estructura de columnas en el PDF oficial:
             // [0]: Paridad importación
@@ -460,13 +503,15 @@ export class MicmFuelProvider {
                 priceDop = basePrice;
             }
 
+            const previousPrice = Math.round((priceDop - changeDop) * 100) / 100;
+
             observations.push({
                 fuelId: conf.id,
                 priceDop,
                 unit: conf.unit,
-                previousPriceDop: priceDop - changeDop,
+                previousPriceDop: previousPrice,
                 changeDop,
-                changePercent: priceDop - changeDop !== 0 ? Math.round((changeDop / (priceDop - changeDop)) * 10000) / 100 : 0,
+                changePercent: previousPrice !== 0 ? Math.round((changeDop / previousPrice) * 10000) / 100 : 0,
                 validFrom: periodMeta.validFrom,
                 validTo: periodMeta.validTo,
                 publishedAt: periodMeta.publishedAt,
@@ -488,7 +533,15 @@ export class MicmFuelProvider {
         }
 
         // Parseo de GLP (Gas Licuado de Petróleo)
-        const glpNums = parseNumbersUnderLabel('Gas Licuado de Petróleo') || [];
+        const glpIdx = lines.findIndex(l => /^Gas\s+Licuado\s+de\s+Petr[oó]leo/i.test(l));
+        const glpNums = [];
+        if (glpIdx !== -1) {
+            for (let i = glpIdx + 1; i < glpIdx + 6; i++) {
+                const line = lines[i];
+                if (!line || /^(Cilindros|Tasa|Precio|Factor)/i.test(line)) break;
+                glpNums.push(...parseNumbersFromLine(line));
+            }
+        }
         const glpPrice = 135.20; // Precio oficial vigente fijado por el MICM
         observations.push({
             fuelId: 'glp',

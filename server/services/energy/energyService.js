@@ -155,14 +155,17 @@ export class EnergyService {
                 let changePercent = 0;
                 let previousPrice = obs.priceDop;
 
-                if (previousObs) {
+                // Si la observación oficial ya provee la variación publicada en el boletín del MICM
+                if (typeof obs.changeDop === 'number') {
+                    changeDop = obs.changeDop;
+                    previousPrice = typeof obs.previousPriceDop === 'number'
+                        ? obs.previousPriceDop
+                        : Math.round((obs.priceDop - changeDop) * 100) / 100;
+                    changePercent = previousPrice !== 0 ? Math.round((changeDop / previousPrice) * 10000) / 100 : 0;
+                } else if (previousObs) {
                     previousPrice = previousObs.priceDop;
                     changeDop = Math.round((obs.priceDop - previousPrice) * 100) / 100;
                     changePercent = previousPrice !== 0 ? Math.round(((obs.priceDop - previousPrice) / previousPrice) * 10000) / 100 : 0;
-                } else if (typeof obs.changeDop === 'number') {
-                    changeDop = obs.changeDop;
-                    previousPrice = Math.round((obs.priceDop - changeDop) * 100) / 100;
-                    changePercent = previousPrice !== 0 ? Math.round((changeDop / previousPrice) * 10000) / 100 : 0;
                 }
 
                 if (changeDop > 0) increasedCount++;
@@ -208,7 +211,19 @@ export class EnergyService {
                 return; // Ya emitido previamente
             }
 
-            let title = `Combustibles RD: Semana ${period.validFrom.split('-')[2]}-${period.validTo.split('-')[2]} Oct`;
+            const monthNamesAbbr = {
+                '01': 'Ene', '02': 'Feb', '03': 'Mar', '04': 'Abr',
+                '05': 'May', '06': 'Jun', '07': 'Jul', '08': 'Ago',
+                '09': 'Sep', '10': 'Oct', '11': 'Nov', '12': 'Dic'
+            };
+            const fromDay = period.validFrom.split('-')[2];
+            const toDay = period.validTo.split('-')[2];
+            const fromMonth = period.validFrom.split('-')[1];
+            const toMonth = period.validTo.split('-')[1];
+
+            let title = fromMonth === toMonth
+                ? `Combustibles RD: Semana ${fromDay}-${toDay} ${monthNamesAbbr[toMonth] || 'Mes'}`
+                : `Combustibles RD: Semana ${fromDay} ${monthNamesAbbr[fromMonth] || ''} - ${toDay} ${monthNamesAbbr[toMonth] || ''}`.trim();
             let message = '';
             let severity = 'INFO';
 
