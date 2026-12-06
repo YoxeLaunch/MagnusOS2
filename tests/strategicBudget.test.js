@@ -524,3 +524,124 @@ test('20-23. Parametric Fuel & FX formulas, MPI incomplete/complete handling, St
     assert.ok(stress.stressed.annualOperating > stress.base.annualOperating);
     assert.ok(stress.rupturePoints.maxIncomeDropPctBeforeDeficit > 0);
 });
+
+test('26-30. FY 2027 Preliminary Baseline: Preview/Diff, Idempotency without overwrite, 10 funds, 4 economic scenarios & 2026 read-only historical baseline (Dec excluded)', async () => {
+    const tokenA = makeToken('grace_baseline');
+    const tokenB = makeToken('henry_other');
+    await User.create({ username: 'grace_baseline', password: 'hashed_test_password', name: 'Grace' });
+    await User.create({ username: 'henry_other', password: 'hashed_test_password', name: 'Henry' });
+
+    const accA = await Account.create({ userId: 'grace_baseline', name: 'Cuenta Grace', type: 'checking', currency: 'DOP', openingBalanceMinor: '5000000', currentBalanceMinor: '5000000' });
+    const accB = await Account.create({ userId: 'henry_other', name: 'Cuenta Henry', type: 'checking', currency: 'DOP', openingBalanceMinor: '9999900', currentBalanceMinor: '9999900' });
+    const catSal = await Category.create({ userId: 'grace_baseline', name: 'Salario', type: 'income' });
+    const catGas = await Category.create({ userId: 'grace_baseline', name: 'Transporte', type: 'expense' });
+    const catSalB = await Category.create({ userId: 'henry_other', name: 'Salario', type: 'income' });
+
+    // Seed 2026 Ledger rows for Grace: Jan & Feb complete, Dec incomplete (should NOT distort averages!)
+    const addTx = async (userId, accountId, categoryId, date, type, payeeName, amtMinor) => {
+        const tx = await LedgerTransaction.create({ userId, date, payeeName, type, status: 'reconciled' });
+        const accSign = type === 'income' ? amtMinor : -amtMinor;
+        await TransactionLine.bulkCreate([
+            { transactionId: tx.id, accountId, amountMinor: String(accSign), currency: 'DOP' },
+            { transactionId: tx.id, categoryId, amountMinor: String(-accSign), currency: 'DOP' }
+        ]);
+    };
+    await addTx('grace_baseline', accA.id, catSal.id, '2026-01-25', 'income', 'Nómina Ene', 2821570);
+    await addTx('grace_baseline', accA.id, catGas.id, '2026-01-12', 'expense', 'Texaco Gasolina', 500000);
+    await addTx('grace_baseline', accA.id, catSal.id, '2026-02-25', 'income', 'Nómina Feb', 2821570);
+    await addTx('grace_baseline', accA.id, catGas.id, '2026-02-14', 'expense', 'Texaco Gasolina', 500000);
+    // Incomplete December (small partial entries)
+    await addTx('grace_baseline', accA.id, catSal.id, '2026-12-02', 'income', 'Ajuste Parcial Dic', 100000);
+    await addTx('grace_baseline', accA.id, catGas.id, '2026-12-03', 'expense', 'Texaco Dic', 20000);
+    // Other tenant Henry 2026 income (must NEVER leak to Grace!)
+    await addTx('henry_other', accB.id, catSalB.id, '2026-01-25', 'income', 'Nómina Henry', 9900000);
+
+    // 1. Preview BEFORE initialization
+    const prevBefore = await api('/finanza/budget/fiscal-years/preview-2027', { token: tokenA });
+    assert.equal(prevBefore.status, 200);
+    assert.equal(prevBefore.data.alreadyExists, false);
+    assert.equal(prevBefore.data.drafts.length, 3);
+    assert.deepEqual(prevBefore.data.drafts.map(d => d.totalMonthly), [20500, 20750, 22900]);
+    assert.equal(prevBefore.data.funds.length, 10);
+    assert.equal(prevBefore.data.economicScenarios.length, 4);
+    assert.equal(prevBefore.data.targetLaborIncome.targetAmount, 32000);
+    assert.equal(prevBefore.data.economicHypotheses.vehicle.model, 'Toyota Corolla 2019');
+    assert.equal(prevBefore.data.economicHypotheses.mpi2026Provisional.valuePct, 4.34);
+
+    // 2. Historical baseline 2026 excludes incomplete December from monthly averages & isolates tenants
+    const histRes = await api('/finanza/budget/historical-baseline?year=2026', { token: tokenA });
+    assert.equal(histRes.status, 200);
+    assert.equal(histRes.data.decemberIncomplete, true);
+    assert.equal(histRes.data.completeMonthsCount, 2);
+    assert.equal(histRes.data.completePeriodStats.monthlyAverageIncome, 28215.70);
+    assert.equal(histRes.data.completePeriodStats.monthlyAverageExpense, 5000);
+    assert.equal(histRes.data.decemberSummary.income, 1000);
+    assert.equal(histRes.data.decemberSummary.expense, 200);
+
+    // 3. Initialize FY 2027: verify 10 funds (all 0 opening/current balance), 3 unapproved drafts, 5 incomes, 10 expenses, 4 scenarios
+    const init1 = await api('/finanza/budget/fiscal-years/initialize-2027', { method: 'POST', token: tokenA });
+    assert.equal(init1.status, 201);
+    assert.equal(init1.data.funds.length, 10);
+    assert.equal(init1.data.scenarios.length, 4);
+    for (const f of init1.data.funds) {
+        assert.equal(String(f.openingBalanceMinor), '0');
+        assert.equal(String(f.currentBalanceMinor), '0');
+    }
+    for (const b of init1.data.budgets) {
+        assert.equal(b.isOfficial, false);
+        assert.equal(b.status, 'draft');
+    }
+
+    const fy27Id = init1.data.fiscalYear.id;
+    const origBudget = init1.data.budgets.find(b => b.code === 'original_2027');
+    const ov1 = await api(`/finanza/budget/fiscal-years/${fy27Id}/overview?budgetId=${origBudget.id}`, { token: tokenA });
+    assert.equal(ov1.status, 200);
+    assert.equal(ov1.data.incomeItems.length, 5);
+    assert.equal(ov1.data.expenseItems.length, 10);
+    assert.equal(ov1.data.mcam.monthlyAvg.budgetedIncome, 28215.70);
+    assert.equal(ov1.data.mcam.monthlyAvg.totalCommitments, 20500);
+
+    // 4. User modifies Gasolina (5500 -> 5900) and Base Scenario USD/DOP (63.50 -> 64.25)
+    const gasItem = ov1.data.expenseItems.find(e => e.name === 'Gasolina');
+    const editGas = await api(`/finanza/budget/budgets/${origBudget.id}/expenses/${gasItem.id}`, {
+        method: 'PUT', token: tokenA, body: { name: gasItem.name, category: gasItem.category, mcamBucket: gasItem.mcamBucket, amount: 5900 }
+    });
+    assert.equal(editGas.status, 200);
+
+    const baseSc = ov1.data.scenarios.find(s => s.scenarioType === 'base');
+    const editSc = await api(`/finanza/budget/fiscal-years/${fy27Id}/scenarios/${baseSc.id}`, {
+        method: 'PUT', token: tokenA, body: { assumptions: { usdDopRate: 64.25 } }
+    });
+    assert.equal(editSc.status, 200);
+
+    // 5. Re-run initialize-2027: MUST be 100% idempotent AND preserve user's edits!
+    const init2 = await api('/finanza/budget/fiscal-years/initialize-2027', { method: 'POST', token: tokenA });
+    assert.equal(init2.status, 201);
+    assert.equal(init2.data.seededSummary.createdFiscalYear, false);
+    assert.equal(init2.data.seededSummary.createdFunds.length, 0);
+    assert.equal(init2.data.seededSummary.createdBudgets.length, 0);
+    assert.equal(init2.data.seededSummary.createdScenarios.length, 0);
+
+    const ov2 = await api(`/finanza/budget/fiscal-years/${fy27Id}/overview?budgetId=${origBudget.id}`, { token: tokenA });
+    assert.equal(ov2.data.expenseItems.find(e => e.id === gasItem.id).amount, 5900, 'User edit to Gasolina MUST NOT be overwritten');
+    assert.equal(ov2.data.scenarios.find(s => s.id === baseSc.id).assumptionsJson.usdDopRate, 64.25, 'User edit to Scenario MUST NOT be overwritten');
+    assert.equal(ov2.data.funds.length, 10, 'Funds must not duplicate on repeat init');
+
+    // 6. Preview AFTER init reports alreadyExists: true & hasMissingData: false
+    const prevAfter = await api('/finanza/budget/fiscal-years/preview-2027', { token: tokenA });
+    assert.equal(prevAfter.status, 200);
+    assert.equal(prevAfter.data.alreadyExists, true);
+    assert.equal(prevAfter.data.hasMissingData, false);
+
+    // 7. Duplicate draft as 4th "MAGNUS FY 2027 — Presupuesto Consolidado" (unapproved)
+    const dupRes = await api(`/finanza/budget/fiscal-years/${fy27Id}/budgets`, {
+        method: 'POST', token: tokenA,
+        body: { name: 'MAGNUS FY 2027 — Presupuesto Consolidado', budgetType: 'alternative', cloneFromBudgetId: origBudget.id }
+    });
+    assert.equal(dupRes.status, 201);
+    assert.equal(dupRes.data.isOfficial, false);
+    assert.equal(dupRes.data.status, 'draft');
+
+    // 8. Verify 2026 Ledger rows completely untouched (exact 6 rows for Grace)
+    assert.equal(await LedgerTransaction.count({ where: { userId: 'grace_baseline' } }), 6);
+});

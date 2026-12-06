@@ -199,24 +199,54 @@ export const AnnualPlanningTab: React.FC<Props> = ({
                         })}
                     </div>
 
-                    {/* Create Alternative Draft */}
+                    {/* Create Alternative Draft or 4th Consolidated Budget */}
                     {fiscalYear.status !== 'closed' && (
-                        <form onSubmit={handleCreateDraft} className="pt-3 border-t border-slate-100 dark:border-white/5 flex flex-wrap gap-2">
-                            <input
-                                type="text"
-                                value={newDraftName}
-                                onChange={(e) => setNewDraftName(e.target.value)}
-                                placeholder="Nombre de nuevo borrador alternativo (clona partidas del actual)..."
-                                className="flex-1 min-w-[220px] px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-black/30 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white outline-none focus:border-sky-500"
-                            />
-                            <button
-                                type="submit"
-                                disabled={busy || !newDraftName.trim()}
-                                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-white/10 hover:bg-slate-800 dark:hover:bg-white/20 text-white text-xs font-semibold disabled:opacity-50"
-                            >
-                                <Copy size={14} /> Clonar Borrador
-                            </button>
-                        </form>
+                        <div className="pt-3 border-t border-slate-100 dark:border-white/5 space-y-2.5">
+                            <form onSubmit={handleCreateDraft} className="flex flex-wrap gap-2">
+                                <input
+                                    type="text"
+                                    value={newDraftName}
+                                    onChange={(e) => setNewDraftName(e.target.value)}
+                                    placeholder="Nombre de nuevo borrador alternativo (clona partidas del actual)..."
+                                    className="flex-1 min-w-[220px] px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-black/30 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white outline-none focus:border-sky-500"
+                                />
+                                <button
+                                    type="submit"
+                                    disabled={busy || !newDraftName.trim()}
+                                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-white/10 hover:bg-slate-800 dark:hover:bg-white/20 text-white text-xs font-semibold disabled:opacity-50"
+                                >
+                                    <Copy size={14} /> Clonar Borrador
+                                </button>
+                            </form>
+                            {budget && !(budgets || []).some((b: any) => String(b.name || '').includes('Presupuesto Consolidado')) && (
+                                <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={async () => {
+                                        setBusy(true);
+                                        try {
+                                            const consolidatedName = `MAGNUS FY ${fiscalYear.year} — Presupuesto Consolidado`;
+                                            const created = await strategicBudgetApi.createBudget(fiscalYear.id, {
+                                                name: consolidatedName,
+                                                budgetType: 'alternative',
+                                                cloneFromBudgetId: budget.id,
+                                                notes: `Duplicado desde "${budget.name}" como presupuesto consolidado editable.`
+                                            });
+                                            toast.success(`Creado "${created.name}" sin aprobar automáticamente.`);
+                                            onSelectBudget(created.id);
+                                            await onRefresh();
+                                        } catch (err: any) {
+                                            toast.error(err.message);
+                                        } finally {
+                                            setBusy(false);
+                                        }
+                                    }}
+                                    className="w-full sm:w-auto flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 text-sky-600 dark:text-sky-400 text-xs font-semibold disabled:opacity-50"
+                                >
+                                    <Copy size={13} /> Duplicar como «MAGNUS FY {fiscalYear.year} — Presupuesto Consolidado»
+                                </button>
+                            )}
+                        </div>
                     )}
                 </div>
 

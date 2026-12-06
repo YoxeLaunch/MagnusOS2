@@ -212,8 +212,33 @@ const mockOverview = {
         { id: 'ev-1', title: 'Nómina Mensual (01/2027)', eventType: 'payroll', eventDate: '2027-01-25', amount: 28215.70 }
     ],
     mpi: { status: 'INCOMPLETE', mpi: null, items: [] },
-    scenarios: [],
-    ecosystem: { vaul: { status: 'OPTIONAL_UNCONFIGURED' }, garage: { status: 'OPTIONAL_UNCONFIGURED' } }
+    scenarios: [
+        {
+            id: 'sc-base',
+            name: 'Escenario Base 2027 (Hipótesis)',
+            scenarioType: 'base',
+            assumptionsJson: { isPlanningHypothesis: true, nationalInflationPct: 4.5, personalInflationMpiPct: 5.2, gasolinePriceDopPerGallon: 330, usdDopRate: 63.5 }
+        }
+    ],
+    ecosystem: { vaul: { status: 'OPTIONAL_UNCONFIGURED' }, garage: { status: 'OPTIONAL_UNCONFIGURED' } },
+    targetLaborIncome: { targetAmount: 32000, currentNetReference: 28215.70 },
+    economicHypotheses: {
+        vehicle: { model: 'Toyota Corolla 2019', referenceMpg: 31.1, estimatedMonthlyKm: 1000 },
+        subscriptions: { digitalSubscriptionsUsd: 92.12, telephonyDop: 1000 },
+        mpi2026Provisional: { valuePct: 4.34 }
+    },
+    historicalBaseline: {
+        referenceYear: 2026,
+        totalTransactionsAnalyzed: 12,
+        completeMonthsCount: 11,
+        decemberIncomplete: true,
+        completePeriodStats: { monthlyAverageIncome: 28215.70, monthlyMedianIncome: 28215.70, monthlyAverageExpense: 14500, monthlyMedianExpense: 14500 },
+        decemberSummary: { txCount: 2, income: 0, expense: 0 },
+        domainSlices: { vehicularTotal: 55000, subscriptionsTotal: 44000, incentivesTotal: 20000 },
+        totals: { internalTransfers: 15000, savingsAndInvestments: 15000 },
+        recurringCategories: [{ category: 'Transporte', activeMonths: 11, monthlyAverage: 5500, monthlyMedian: 5500 }],
+        existingSalarySources: [{ id: 'sal-1', name: 'Nómina 2026' }]
+    }
 };
 
 jest.mock('../apps/finanza/api/strategicBudgetApi', () => {
@@ -237,6 +262,25 @@ jest.mock('../apps/finanza/api/strategicBudgetApi', () => {
             }
         ]),
         getOverview: jest.fn().mockImplementation(() => Promise.resolve(mockOverview)),
+        preview2027Initialization: jest.fn().mockImplementation(() => Promise.resolve({
+            alreadyExists: true,
+            hasMissingData: false,
+            fiscalYearPreview: { year: 2027, status: 'draft', openingBalanceProvisional: true, emergencyReserveTarget: 110000 },
+            incomesPreview: [{ conceptId: 'payroll-primary', name: 'Nómina neta habitual', recurrenceType: 'recurring', guaranteed: true, afpMonthly: 860.66, sfsMonthly: 911.64, netMonthly: 28215.70 }],
+            targetLaborIncome: { targetAmount: 32000 },
+            existingSalarySources: [],
+            drafts: [
+                { code: 'original_2027', name: 'Original', totalMonthly: 20500, exists: true, expenses: [{ name: 'Gasolina', monthlyAmount: 5500 }] },
+                { code: 'conservative_corrected_2027', name: 'Conservador', totalMonthly: 20750, exists: true, expenses: [{ name: 'Gasolina', monthlyAmount: 6000 }] },
+                { code: 'strategic_expanded_2027', name: 'Estratégico', totalMonthly: 22900, exists: true, expenses: [{ name: 'Gasolina', monthlyAmount: 6350 }] }
+            ],
+            funds: [{ categoryCode: 'emergency_reserve', name: 'Reserva de Emergencia', targetAmount: 110000, exists: true }],
+            economicScenarios: [{ scenarioType: 'base', name: 'Escenario Base 2027 (Hipótesis)', assumptions: { nationalInflationPct: 4.5, personalInflationMpiPct: 5.2, gasolinePriceDopPerGallon: 330, usdDopRate: 63.5 }, exists: true }],
+            economicHypotheses: mockOverview.economicHypotheses,
+            pendingReconciliation: [{ key: 'dec', label: 'Conciliación definitiva de diciembre 2026', classification: 'pendiente_conciliacion' }],
+            historical2026Summary: { totalTransactionsAnalyzed: 12, completeMonthsCount: 11, completePeriodStats: { monthlyAverageIncome: 28215.70 } },
+            missingCounts: { budgets: 0, funds: 0, scenarios: 0 }
+        })),
         listAuditLogs: jest.fn().mockResolvedValue({ total: 1, data: [{ id: 'log-1', userId: 'testuser', action: 'INITIALIZE_2027_BLUEPRINT', entityType: 'fiscal_year', versionNumber: 1, created_at: '2026-12-06T16:00:00Z' }] })
     };
     return {
@@ -280,19 +324,25 @@ describe('Presupuesto y Flujo (Strategic Budget Management) — Full 10-Subsecti
             </MemoryRouter>
         );
 
-        // 1. Resumen Ejecutivo
+        // 1. Resumen Ejecutivo + Preview Modal (Section 9)
         await waitFor(() => expect(screen.getByText('Presupuesto y Flujo')).toBeInTheDocument());
         await waitFor(() => expect(screen.getByText('FY 2027')).toBeInTheDocument());
         await waitFor(() => expect(screen.getByText(/Saldo de apertura provisional/i)).toBeInTheDocument());
+        fireEvent.click(screen.getByRole('button', { name: /Comparar \/ Completar FY 2027/i }));
+        await waitFor(() => expect(screen.getByRole('dialog', { name: /Vista previa de inicialización FY 2027/i })).toBeInTheDocument());
+        expect(screen.getByText(/3 Presupuestos Alternativos Independientes/i)).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
 
-        // 2. Planificación Anual
+        // 2. Planificación Anual (+ Consolidated Budget clone button)
         fireEvent.click(screen.getByRole('tab', { name: 'Planificación Anual' }));
         await waitFor(() => expect(screen.getByText(/Matriz de Planificación Anual/i)).toBeInTheDocument());
         expect(screen.getByText(/Confirmar Apertura/i)).toBeInTheDocument();
+        expect(screen.getByText(/Presupuesto Consolidado/i)).toBeInTheDocument();
 
-        // 3. Plan Ingresos (verifies non-zero deductions + inline edit button)
+        // 3. Plan Ingresos (verifies non-zero deductions + target labor income RD$32,000 + inline edit)
         fireEvent.click(screen.getByRole('tab', { name: 'Plan Ingresos' }));
         await waitFor(() => expect(screen.getByText('Deducciones Anuales (Exacto)')).toBeInTheDocument());
+        expect(screen.getByText(/Ingreso Laboral Objetivo:/i)).toBeInTheDocument();
         expect(screen.getByText('Nómina neta habitual')).toBeInTheDocument();
         expect(screen.getByLabelText('Editar Nómina neta habitual')).toBeInTheDocument();
 
@@ -319,9 +369,12 @@ describe('Presupuesto y Flujo (Strategic Budget Management) — Full 10-Subsecti
         fireEvent.click(screen.getByRole('button', { name: /Flujo Real \(Ledger\)/i }));
         await waitFor(() => expect(screen.getByText(/PostgreSQL Double-Entry Engine/i)).toBeInTheDocument());
 
-        // 8. Forecast
+        // 8. Forecast (+ Editable Economic Hypotheses + Read-Only 2026 Historical Baseline)
         fireEvent.click(screen.getByRole('tab', { name: 'Forecast' }));
         await waitFor(() => expect(screen.getByText(/MAGNUS Personal Inflation Index \(MPI\)/i)).toBeInTheDocument());
+        expect(screen.getByText(/Hipótesis de Inteligencia Económica/i)).toBeInTheDocument();
+        expect(screen.getByText(/Toyota Corolla 2019/i)).toBeInTheDocument();
+        expect(screen.getByText(/Referencia Histórica 2026/i)).toBeInTheDocument();
         expect(screen.getByText(/Simulación y Stress Testing Determinista/i)).toBeInTheDocument();
 
         // 9. Calendario Financiero

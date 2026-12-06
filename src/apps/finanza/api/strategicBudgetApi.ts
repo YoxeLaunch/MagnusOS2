@@ -73,6 +73,11 @@ export interface ExecutiveOverviewResponse {
     mpi: any;
     scenarios: any[];
     ecosystem: any;
+    historicalBaseline?: any;
+    economicHypotheses?: any;
+    targetLaborIncome?: any;
+    scenarioFundPlans?: Record<string, Record<string, number>>;
+    pendingReconciliation?: Array<{ key: string; label: string; classification: string }>;
 }
 
 export const strategicBudgetApi = {
@@ -89,9 +94,21 @@ export const strategicBudgetApi = {
         notes?: string;
     }) => request<FiscalYearSummary>('/fiscal-years', { method: 'POST', body: JSON.stringify(payload) }),
 
+    preview2027Initialization: () =>
+        request<any>('/fiscal-years/preview-2027'),
+
+    getHistoricalBaseline: (year = 2026) =>
+        request<any>(`/historical-baseline?year=${encodeURIComponent(String(year))}`),
+
     initialize2027Blueprint: () =>
-        request<{ fiscalYear: FiscalYearSummary; budgets: BudgetSummary[] }>('/fiscal-years/initialize-2027', {
+        request<{ fiscalYear: FiscalYearSummary; budgets: BudgetSummary[]; seededSummary?: any }>('/fiscal-years/initialize-2027', {
             method: 'POST'
+        }),
+
+    updateEconomicScenario: (fyId: string, scenarioId: string, payload: Record<string, any>) =>
+        request<any>(`/fiscal-years/${fyId}/scenarios/${scenarioId}`, {
+            method: 'PUT',
+            body: JSON.stringify(payload)
         }),
 
     updateFiscalYear: (fyId: string, payload: Record<string, any>) =>

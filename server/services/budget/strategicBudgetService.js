@@ -44,6 +44,7 @@ import {
     FuelPriceObservation,
     FuelCatalog,
     SavingsGoal,
+    Transaction,
     toMinorUnitsBigInt,
     fromMinorUnits
 } from '../../models/index.js';
@@ -68,8 +69,23 @@ import {
     REFERENCE_INCOMES_2027,
     DEFAULT_FUNDS_2027,
     BUDGET_DRAFTS_2027,
-    DEFAULT_CALENDAR_TEMPLATES
+    DEFAULT_CALENDAR_TEMPLATES,
+    TARGET_LABOR_INCOME_2027,
+    ECONOMIC_HYPOTHESES_2027,
+    ECONOMIC_SCENARIOS_2027,
+    SCENARIO_FUND_PLANS_2027,
+    PENDING_RECONCILIATION_ITEMS_2027,
+    DATA_CLASSIFICATIONS
 } from './budgetPresets2027.js';
+
+const computeNumericMedian = (values = []) => {
+    const clean = values.filter(v => Number.isFinite(v)).sort((a, b) => a - b);
+    if (clean.length === 0) return 0;
+    const mid = Math.floor(clean.length / 2);
+    return clean.length % 2 === 0
+        ? Number(((clean[mid - 1] + clean[mid]) / 2).toFixed(2))
+        : Number(clean[mid].toFixed(2));
+};
 
 const LOCKED_FY_STATUSES = new Set(['closed', 'archived']);
 const LIQUID_ACCOUNT_TYPES = new Set(['cash', 'checking', 'savings']);
@@ -796,12 +812,444 @@ export class StrategicBudgetService {
     }
 
     // =========================================================================
-    // 2. INITIALIZE 2027 MAGNUS INTELLIGENCE BLUEPRINT (3 DRAFT ALTERNATIVES)
+    // 2. HISTORICAL LEDGER BASELINE (READ-ONLY) & PREVIEW / INITIALIZE FY 2027
     // =========================================================================
+
+    /**
+     * Read-only historical extraction from the PostgreSQL Double-Entry Ledger
+     * for a reference year (default 2026), strictly isolated by `userId`.
+     * NEVER creates or modifies transactions; excludes incomplete December
+     * from monthly averages & medians to prevent statistical distortion.
+     */
+    static async getHistoricalBaseline(userId, referenceYear = 2026) {
+        const yearNum = Number(referenceYear) || 2026;
+        const startDate = `${yearNum}-01-01`;
+        const endDate = `${yearNum}-12-31`;
+        const decPeriod = `${yearNum}-12`;
+
+        const [txRows, legacySalaries] = await Promise.all([
+            LedgerTransaction.findAll({
+                where: {
+                    userId,
+                    date: { [Op.between]: [startDate, endDate] },
+                    status: { [Op.ne]: 'void' }
+                },
+                include: [
+                    {
+                        model: TransactionLine,
+                        as: 'lines',
+                        include: [
+                            { model: Account, as: 'account', required: false },
+                            { model: Category, as: 'category', required: false }
+                        ]
+                    }
+                ],
+                order: [['date', 'ASC']]
+            }),
+            Transaction.findAll({
+                where: { userId, type: 'income' },
+                order: [['date', 'DESC']]
+            }).catch(() => [])
+        ]);
+
+        const monthlyBuckets = new Map();
+        const categoryMonthly = new Map();
+        const txDetails = [];
+
+        let totalIncomeMinor = 0n;
+        let totalExpenseMinor = 0n;
+        let totalTransfersMinor = 0n;
+        let totalSavingsInvestMinor = 0n;
+        let incentivesMinor = 0n;
+        let vehicularMinor = 0n;
+        let subscriptionsMinor = 0n;
+
+        const incRegex = /incentiv|bono|comisi[oó]n|regal[ií]a/i;
+        const vehRegex = /gasolin|combustib|texaco|sunix|shell|total|veh[ií]cul|taller|marbete|mantenimiento|goma|aceite|transporte/i;
+        const subRegex = /suscrip|netflix|spotify|icloud|apple|google|chatgpt|openai|claro|altice|viva|telefon|internet|hosting|cloud|amazon prime/i;
+
+        for (const tx of txRows) {
+            const period = String(tx.date || '').slice(0, 7);
+            if (!period || period.length !== 7) continue;
+
+            if (!monthlyBuckets.has(period)) {
+                monthlyBuckets.set(period, {
+                    period,
+                    isIncomplete: period === decPeriod,
+                    incomeMinor: 0n,
+                    expenseMinor: 0n,
+                    transfersMinor: 0n,
+                    savingsInvestMinor: 0n,
+                    txCount: 0
+                });
+            }
+            const bucket = monthlyBuckets.get(period);
+            bucket.txCount += 1;
+
+            const lines = tx.lines || [];
+            const accLines = lines.filter(l => l.accountId);
+            const catLines = lines.filter(l => l.categoryId);
+            const primaryCat = catLines[0]?.category?.name || tx.type || 'Sin categoría';
+            const descriptor = `${tx.payeeName || ''} ${tx.memo || ''} ${primaryCat}`;
+
+            if (tx.type === 'transfer') {
+                const posTransfer = accLines.reduce((s, l) => {
+                    const m = toBigIntSafe(l.amountMinor);
+                    return m > 0n ? s + m : s;
+                }, 0n);
+                totalTransfersMinor += posTransfer;
+                bucket.transfersMinor += posTransfer;
+                const destIsSavingsOrInvest = accLines.some(
+                    l => toBigIntSafe(l.amountMinor) > 0n && ['savings', 'investment'].includes(l.account?.type)
+                );
+                if (destIsSavingsOrInvest) {
+                    totalSavingsInvestMinor += posTransfer;
+                    bucket.savingsInvestMinor += posTransfer;
+                }
+                continue;
+            }
+
+            if (tx.type === 'investment') {
+                const invOut = accLines.reduce((s, l) => {
+                    const m = toBigIntSafe(l.amountMinor);
+                    return m < 0n ? s + (-m) : s;
+                }, 0n);
+                totalSavingsInvestMinor += invOut;
+                bucket.savingsInvestMinor += invOut;
+                continue;
+            }
+
+            if (tx.type === 'income') {
+                const incMinor = accLines.reduce((s, l) => {
+                    const m = toBigIntSafe(l.amountMinor);
+                    return m > 0n ? s + m : s;
+                }, 0n);
+                totalIncomeMinor += incMinor;
+                bucket.incomeMinor += incMinor;
+                if (incRegex.test(descriptor)) incentivesMinor += incMinor;
+                txDetails.push({ id: tx.id, date: tx.date, period, type: 'income', payee: tx.payeeName, category: primaryCat, amount: fromMinorUnits(incMinor) });
+                continue;
+            }
+
+            if (tx.type === 'expense') {
+                const expMinor = accLines.reduce((s, l) => {
+                    const m = toBigIntSafe(l.amountMinor);
+                    return m < 0n ? s + (-m) : s;
+                }, 0n);
+                totalExpenseMinor += expMinor;
+                bucket.expenseMinor += expMinor;
+
+                if (vehRegex.test(descriptor)) vehicularMinor += expMinor;
+                if (subRegex.test(descriptor)) subscriptionsMinor += expMinor;
+
+                if (period !== decPeriod) {
+                    if (!categoryMonthly.has(primaryCat)) {
+                        categoryMonthly.set(primaryCat, { name: primaryCat, byMonth: new Map(), txCount: 0, totalMinor: 0n });
+                    }
+                    const cm = categoryMonthly.get(primaryCat);
+                    cm.txCount += 1;
+                    cm.totalMinor += expMinor;
+                    cm.byMonth.set(period, (cm.byMonth.get(period) || 0n) + expMinor);
+                }
+
+                txDetails.push({ id: tx.id, date: tx.date, period, type: 'expense', payee: tx.payeeName, category: primaryCat, amount: fromMinorUnits(expMinor) });
+            }
+        }
+
+        const allMonths = Array.from(monthlyBuckets.values()).sort((a, b) => a.period.localeCompare(b.period));
+        const completeMonths = allMonths.filter(m => !m.isIncomplete);
+        const decemberBucket = allMonths.find(m => m.isIncomplete) || null;
+        const completeCount = completeMonths.length;
+
+        const completeIncomeVals = completeMonths.map(m => fromMinorUnits(m.incomeMinor));
+        const completeExpenseVals = completeMonths.map(m => fromMinorUnits(m.expenseMinor));
+
+        const avgIncomeComplete = completeCount > 0
+            ? Number((completeIncomeVals.reduce((a, b) => a + b, 0) / completeCount).toFixed(2))
+            : 0;
+        const avgExpenseComplete = completeCount > 0
+            ? Number((completeExpenseVals.reduce((a, b) => a + b, 0) / completeCount).toFixed(2))
+            : 0;
+
+        const medianIncomeComplete = computeNumericMedian(completeIncomeVals);
+        const medianExpenseComplete = computeNumericMedian(completeExpenseVals);
+
+        // Identify extraordinary expense movements (> 2.5x median individual expense)
+        const expAmounts = txDetails.filter(x => x.type === 'expense').map(x => x.amount);
+        const medianSingleExp = computeNumericMedian(expAmounts);
+        const extraordinaryThreshold = Math.max(medianSingleExp * 2.5, 5000);
+        const extraordinaryMovements = txDetails
+            .filter(x => x.type === 'expense' && x.amount >= extraordinaryThreshold)
+            .sort((a, b) => b.amount - a.amount)
+            .slice(0, 12);
+
+        const recurringCategories = Array.from(categoryMonthly.values())
+            .map(c => {
+                const monthVals = Array.from(c.byMonth.values()).map(v => fromMinorUnits(v));
+                const activeMonths = monthVals.length;
+                const denom = Math.max(completeCount, 1);
+                return {
+                    category: c.name,
+                    txCount: c.txCount,
+                    activeMonths,
+                    totalCompleteMonths: fromMinorUnits(c.totalMinor),
+                    monthlyAverage: Number((fromMinorUnits(c.totalMinor) / denom).toFixed(2)),
+                    monthlyMedian: computeNumericMedian(monthVals),
+                    classification: DATA_CLASSIFICATIONS.HISTORICAL
+                };
+            })
+            .sort((a, b) => b.monthlyAverage - a.monthlyAverage);
+
+        const existingSalarySources = (legacySalaries || []).map(s => ({
+            id: s.id,
+            name: s.name,
+            category: s.category,
+            amount: Number(s.amount || 0),
+            currency: s.currency || 'DOP',
+            frequency: s.frequency || 'Mensual',
+            validFrom: s.validFrom || null,
+            validTo: s.validTo || null,
+            hasDeductions: Boolean(s.deductions && ((s.deductions.afp || 0) > 0 || (s.deductions.sfs || 0) > 0)),
+            classification: DATA_CLASSIFICATIONS.HISTORICAL
+        }));
+
+        return {
+            referenceYear: yearNum,
+            status: 'open_pending_reconciliation',
+            decemberIncomplete: true,
+            decemberExcludedFromAverages: true,
+            completeMonthsCount: completeCount,
+            totalTransactionsAnalyzed: txRows.length,
+            totals: {
+                income: fromMinorUnits(totalIncomeMinor),
+                expense: fromMinorUnits(totalExpenseMinor),
+                internalTransfers: fromMinorUnits(totalTransfersMinor),
+                savingsAndInvestments: fromMinorUnits(totalSavingsInvestMinor)
+            },
+            completePeriodStats: {
+                monthlyAverageIncome: avgIncomeComplete,
+                monthlyMedianIncome: medianIncomeComplete,
+                monthlyAverageExpense: avgExpenseComplete,
+                monthlyMedianExpense: medianExpenseComplete
+            },
+            decemberSummary: decemberBucket
+                ? {
+                    period: decPeriod,
+                    income: fromMinorUnits(decemberBucket.incomeMinor),
+                    expense: fromMinorUnits(decemberBucket.expenseMinor),
+                    internalTransfers: fromMinorUnits(decemberBucket.transfersMinor),
+                    txCount: decemberBucket.txCount,
+                    classification: DATA_CLASSIFICATIONS.PENDING_RECONCILIATION
+                }
+                : {
+                    period: decPeriod,
+                    income: 0,
+                    expense: 0,
+                    internalTransfers: 0,
+                    txCount: 0,
+                    classification: DATA_CLASSIFICATIONS.PENDING_RECONCILIATION
+                },
+            domainSlices: {
+                incentivesTotal: fromMinorUnits(incentivesMinor),
+                vehicularTotal: fromMinorUnits(vehicularMinor),
+                subscriptionsTotal: fromMinorUnits(subscriptionsMinor)
+            },
+            recurringCategories,
+            extraordinaryMovements,
+            existingSalarySources,
+            evidence: {
+                source: 'PostgreSQL Double-Entry Ledger (Solo lectura)',
+                referenceYear: yearNum,
+                dataNature: 'historico_observado',
+                certaintyLevel: 'high',
+                validationStatus: 'diciembre_pendiente_conciliacion',
+                classification: DATA_CLASSIFICATIONS.HISTORICAL,
+                editable: false
+            }
+        };
+    }
+
+    /**
+     * Section 9 — Preview & Diff before initializing or supplementing FY 2027.
+     * Read-only: inspects existing FY 2027 records and compares them against
+     * MAGNUS Intelligence 2027 preliminary baseline without mutating anything.
+     */
+    static async preview2027Initialization(userId) {
+        const [existingFy, historical2026] = await Promise.all([
+            FiscalYear.findOne({ where: { userId, year: 2027 } }),
+            this.getHistoricalBaseline(userId, 2026)
+        ]);
+
+        const existingBudgets = existingFy
+            ? await Budget.findAll({ where: { userId, fiscalYearId: existingFy.id } })
+            : [];
+        const existingFunds = existingFy
+            ? await FinancialFund.findAll({ where: { userId, fiscalYearId: existingFy.id } })
+            : [];
+        const existingScenarios = existingFy
+            ? await BudgetScenario.findAll({ where: { userId, fiscalYearId: existingFy.id } })
+            : [];
+        const existingRulesCount = existingFy
+            ? await AllocationRule.count({ where: { userId, fiscalYearId: existingFy.id } })
+            : 0;
+        const existingCalCount = existingFy
+            ? await FinancialCalendarEvent.count({ where: { userId, fiscalYearId: existingFy.id } })
+            : 0;
+
+        const existingBudgetCodes = new Set(existingBudgets.map(b => b.code).filter(Boolean));
+        const existingFundCodes = new Set(existingFunds.map(f => f.categoryCode).filter(Boolean));
+        const existingScenarioTypes = new Set(existingScenarios.map(s => s.scenarioType));
+
+        // Inspect per-draft missing income concepts & expense items (read-only)
+        const draftComparisons = [];
+        for (const draftDef of BUDGET_DRAFTS_2027) {
+            const match = existingBudgets.find(b => b.code === draftDef.code);
+            let missingIncomeConcepts = REFERENCE_INCOMES_2027.map(i => i.conceptId);
+            let missingExpenseNames = draftDef.expenses.map(e => e.name);
+            let existingIncomesCount = 0;
+            let existingExpensesCount = 0;
+
+            if (match) {
+                const [incs, exps] = await Promise.all([
+                    BudgetIncomeItem.findAll({ where: { userId, budgetId: match.id } }),
+                    BudgetExpenseItem.findAll({ where: { userId, budgetId: match.id } })
+                ]);
+                existingIncomesCount = incs.length;
+                existingExpensesCount = exps.length;
+                const presentConcepts = new Set(incs.map(i => i.conceptId).filter(Boolean));
+                const presentExpNames = new Set(exps.map(e => String(e.name || '').trim().toLowerCase()));
+                missingIncomeConcepts = REFERENCE_INCOMES_2027
+                    .filter(i => !presentConcepts.has(i.conceptId))
+                    .map(i => i.conceptId);
+                missingExpenseNames = draftDef.expenses
+                    .filter(e => !presentExpNames.has(e.name.trim().toLowerCase()))
+                    .map(e => e.name);
+            }
+
+            const totalMonthly = draftDef.expenses.reduce((s, e) => s + fromMinorUnits(e.amountMinor), 0);
+            draftComparisons.push({
+                code: draftDef.code,
+                name: draftDef.name,
+                totalMonthly,
+                exists: existingBudgetCodes.has(draftDef.code),
+                existingStatus: match?.status || null,
+                existingIncomesCount,
+                existingExpensesCount,
+                missingIncomeConcepts,
+                missingExpenseNames,
+                expenses: draftDef.expenses.map(e => ({
+                    name: e.name,
+                    category: e.category,
+                    mcamBucket: e.mcamBucket,
+                    monthlyAmount: fromMinorUnits(e.amountMinor)
+                }))
+            });
+        }
+
+        const fundComparisons = DEFAULT_FUNDS_2027.map(f => ({
+            categoryCode: f.categoryCode,
+            name: f.name,
+            fundType: f.fundType,
+            targetAmount: fromMinorUnits(f.targetAmountMinor),
+            plannedMonthly: fromMinorUnits(f.plannedMonthlyContributionMinor),
+            exists: existingFundCodes.has(f.categoryCode)
+        }));
+
+        const scenarioComparisons = ECONOMIC_SCENARIOS_2027.map(s => ({
+            scenarioType: s.scenarioType,
+            name: s.name,
+            assumptions: {
+                nationalInflationPct: s.assumptionsJson.nationalInflationPct,
+                personalInflationMpiPct: s.assumptionsJson.personalInflationMpiPct,
+                gasolinePriceDopPerGallon: s.assumptionsJson.gasolinePriceDopPerGallon,
+                usdDopRate: s.assumptionsJson.usdDopRate
+            },
+            exists: existingScenarioTypes.has(s.scenarioType)
+        }));
+
+        const missingCounts = {
+            fiscalYear: existingFy ? 0 : 1,
+            budgets: draftComparisons.filter(d => !d.exists).length,
+            funds: fundComparisons.filter(f => !f.exists).length,
+            scenarios: scenarioComparisons.filter(s => !s.exists).length,
+            incomesToAdd: draftComparisons.reduce((sum, d) => sum + d.missingIncomeConcepts.length, 0),
+            expensesToAdd: draftComparisons.reduce((sum, d) => sum + d.missingExpenseNames.length, 0),
+            allocationRules: existingRulesCount === 0 ? 4 : 0,
+            calendarEvents: existingCalCount === 0 ? DEFAULT_CALENDAR_TEMPLATES(2027).length : 0
+        };
+
+        return {
+            alreadyExists: Boolean(existingFy),
+            mode: existingFy ? 'compare_and_supplement_missing' : 'fresh_initialization',
+            guarantees: {
+                willNotModify2026Transactions: true,
+                willNotClose2026: true,
+                willNotAutoApprove2027: true,
+                willNotCreateFakeBalances: true,
+                willNotOverwriteUserEdits: true
+            },
+            fiscalYearPreview: {
+                year: 2027,
+                status: existingFy?.status || 'draft',
+                openingBalanceProvisional: existingFy ? Boolean(existingFy.openingBalanceProvisional) : true,
+                emergencyReserveTarget: existingFy ? fromMinorUnits(existingFy.emergencyReserveTargetMinor) : 110000
+            },
+            incomesPreview: REFERENCE_INCOMES_2027.map(i => ({
+                conceptId: i.conceptId,
+                name: i.name,
+                recurrenceType: i.recurrenceType,
+                certaintyLevel: i.certaintyLevel,
+                grossMonthly: fromMinorUnits(i.grossAmountMinor),
+                afpMonthly: fromMinorUnits(i.afpMinor),
+                sfsMonthly: fromMinorUnits(i.sfsMinor),
+                netMonthly: fromMinorUnits(i.netAmountMinor),
+                includeInConservative: i.includeInConservative,
+                guaranteed: i.certaintyLevel === 'guaranteed'
+            })),
+            targetLaborIncome: TARGET_LABOR_INCOME_2027,
+            existingSalarySources: historical2026.existingSalarySources,
+            drafts: draftComparisons,
+            funds: fundComparisons,
+            scenarioFundPlans: SCENARIO_FUND_PLANS_2027,
+            economicScenarios: scenarioComparisons,
+            economicHypotheses: ECONOMIC_HYPOTHESES_2027,
+            pendingReconciliation: PENDING_RECONCILIATION_ITEMS_2027,
+            historical2026Summary: {
+                referenceYear: historical2026.referenceYear,
+                totalTransactionsAnalyzed: historical2026.totalTransactionsAnalyzed,
+                completeMonthsCount: historical2026.completeMonthsCount,
+                decemberIncomplete: historical2026.decemberIncomplete,
+                completePeriodStats: historical2026.completePeriodStats
+            },
+            missingCounts,
+            hasMissingData: Object.values(missingCounts).some(v => v > 0)
+        };
+    }
 
     static async initialize2027Blueprint(userId, correlationId = null) {
         const t = await sequelize.transaction();
         try {
+            const seededSummary = {
+                createdFiscalYear: false,
+                createdFunds: [],
+                skippedFunds: [],
+                createdBudgets: [],
+                skippedBudgets: [],
+                addedIncomes: 0,
+                addedExpenses: 0,
+                createdScenarios: [],
+                skippedScenarios: [],
+                createdRules: 0,
+                createdCalendarEvents: 0
+            };
+
+            const defaultObjectives = [
+                { id: 'obj-reserve', title: 'Meta Reserva de Emergencia 2027', targetAmount: 110000, currency: 'DOP', status: 'in_progress', classification: DATA_CLASSIFICATIONS.PROVISIONAL },
+                { id: 'obj-capital', title: 'Capitalización Libre Anual Conservadora', targetAmount: 92588.40, currency: 'DOP', status: 'planned', classification: DATA_CLASSIFICATIONS.PROJECTED },
+                TARGET_LABOR_INCOME_2027,
+                { id: 'meta-economic-hypotheses-2027', type: 'economic_hypotheses', hypotheses: ECONOMIC_HYPOTHESES_2027 }
+            ];
+
             let fy = await FiscalYear.findOne({ where: { userId, year: 2027 }, transaction: t });
             if (!fy) {
                 fy = await FiscalYear.create({
@@ -813,22 +1261,34 @@ export class StrategicBudgetService {
                     status: 'draft',
                     openingBalanceMinor: '0',
                     openingBalanceProvisional: true,
-                    emergencyReserveTargetMinor: '11000000', // RD$110,000 configurable (100k-120k)
-                    objectivesJson: [
-                        { id: 'obj-reserve', title: 'Meta Reserva de Emergencia 2027', targetAmount: 110000, currency: 'DOP', status: 'in_progress' },
-                        { id: 'obj-capital', title: 'Capitalización Libre Anual Conservadora', targetAmount: 92588.40, currency: 'DOP', status: 'planned' }
-                    ],
+                    emergencyReserveTargetMinor: '11000000', // RD$110,000 configurable (provisional)
+                    objectivesJson: defaultObjectives,
                     notes: 'Inicializado desde MAGNUS INTELLIGENCE 2027 como borradores configurables. Saldos de apertura provisionales hasta conciliación definitiva de diciembre 2026.'
                 }, { transaction: t });
+                seededSummary.createdFiscalYear = true;
 
                 await BudgetAlertThreshold.findOrCreate({
                     where: { userId, fiscalYearId: fy.id },
                     defaults: { userId, fiscalYearId: fy.id },
                     transaction: t
                 });
+            } else if (!LOCKED_FY_STATUSES.has(fy.status)) {
+                // Non-destructive supplement: append ONLY missing objective/hypothesis entries
+                const currentObjs = Array.isArray(fy.objectivesJson) ? [...fy.objectivesJson] : [];
+                const presentIds = new Set(currentObjs.map(o => o?.id).filter(Boolean));
+                let changed = false;
+                for (const obj of defaultObjectives) {
+                    if (!presentIds.has(obj.id)) {
+                        currentObjs.push(obj);
+                        changed = true;
+                    }
+                }
+                if (changed) {
+                    await fy.update({ objectivesJson: currentObjs }, { transaction: t });
+                }
             }
 
-            // Create Sinking Funds & Emergency Reserve if absent (opening balance = 0; never fabricate cash)
+            // 1. Seed ONLY missing Sinking Funds & Reserves (10 funds; opening/current = 0; NEVER fabricate cash)
             const fundByCode = new Map();
             const existingFunds = await FinancialFund.findAll({
                 where: { userId, fiscalYearId: fy.id },
@@ -848,10 +1308,13 @@ export class StrategicBudgetService {
                         currentBalanceMinor: '0'
                     }, { transaction: t });
                     fundByCode.set(def.categoryCode, created);
+                    seededSummary.createdFunds.push(def.categoryCode);
+                } else {
+                    seededSummary.skippedFunds.push(def.categoryCode);
                 }
             }
 
-            // Create the 3 alternative drafts (idempotent by code; NONE auto-approved)
+            // 2. Seed ONLY missing drafts & missing items inside unapproved drafts (NEVER overwrite user edits)
             const createdBudgets = [];
             for (const draftDef of BUDGET_DRAFTS_2027) {
                 let budget = await Budget.findOne({
@@ -870,6 +1333,7 @@ export class StrategicBudgetService {
                         activeVersionNumber: 1,
                         notes: draftDef.notes
                     }, { transaction: t });
+                    seededSummary.createdBudgets.push(draftDef.code);
 
                     for (const inc of REFERENCE_INCOMES_2027) {
                         await BudgetIncomeItem.create({
@@ -879,6 +1343,7 @@ export class StrategicBudgetService {
                             validFrom: '2027-01-01',
                             validTo: '2027-12-31'
                         }, { transaction: t });
+                        seededSummary.addedIncomes += 1;
                     }
 
                     for (const exp of draftDef.expenses) {
@@ -892,18 +1357,92 @@ export class StrategicBudgetService {
                             frequency: 'Mensual',
                             fundId: linkedFund ? linkedFund.id : null
                         }, { transaction: t });
+                        seededSummary.addedExpenses += 1;
+                    }
+                } else {
+                    seededSummary.skippedBudgets.push(draftDef.code);
+                    // Only supplement missing preliminary items if draft is still editable (not official/approved)
+                    if (budget.status === 'draft' && !budget.isOfficial) {
+                        const [existingIncs, existingExps] = await Promise.all([
+                            BudgetIncomeItem.findAll({ where: { userId, budgetId: budget.id }, transaction: t }),
+                            BudgetExpenseItem.findAll({ where: { userId, budgetId: budget.id }, transaction: t })
+                        ]);
+                        const presentConcepts = new Set(existingIncs.map(i => i.conceptId).filter(Boolean));
+                        for (const inc of REFERENCE_INCOMES_2027) {
+                            if (!presentConcepts.has(inc.conceptId)) {
+                                await BudgetIncomeItem.create({
+                                    userId,
+                                    budgetId: budget.id,
+                                    ...inc,
+                                    validFrom: '2027-01-01',
+                                    validTo: '2027-12-31'
+                                }, { transaction: t });
+                                seededSummary.addedIncomes += 1;
+                            }
+                        }
+                        const presentExpNames = new Set(existingExps.map(e => String(e.name || '').trim().toLowerCase()));
+                        // Also treat legacy alias names as already present so we never duplicate renamed rows
+                        if (presentExpNames.has('hogar y gastos cotidianos') || presentExpNames.has('hogar')) presentExpNames.add('hogar y cotidianos');
+                        if (presentExpNames.has('fondo de equipos')) presentExpNames.add('equipos');
+                        if (presentExpNames.has('formación')) presentExpNames.add('formación profesional');
+
+                        for (const exp of draftDef.expenses) {
+                            if (!presentExpNames.has(exp.name.trim().toLowerCase())) {
+                                const { fundCode, ...rest } = exp;
+                                const linkedFund = fundCode ? fundByCode.get(fundCode) : null;
+                                await BudgetExpenseItem.create({
+                                    userId,
+                                    budgetId: budget.id,
+                                    ...rest,
+                                    currency: 'DOP',
+                                    frequency: 'Mensual',
+                                    fundId: linkedFund ? linkedFund.id : null
+                                }, { transaction: t });
+                                seededSummary.addedExpenses += 1;
+                            }
+                        }
                     }
                 }
                 createdBudgets.push(budget);
             }
 
-            // Default suggested Capital Allocation Rules (editable by user, never auto-executed)
+            // 3. Seed ONLY missing editable Economic Scenarios (Favorable / Base / Adverso / Severo)
+            const primaryBudget = createdBudgets.find(b => b.code === 'original_2027') || createdBudgets[0] || null;
+            const existingScenarios = await BudgetScenario.findAll({
+                where: { userId, fiscalYearId: fy.id },
+                transaction: t
+            });
+            const presentScenarioTypes = new Set(existingScenarios.map(s => s.scenarioType));
+            const allScenarios = [...existingScenarios];
+
+            for (const scDef of ECONOMIC_SCENARIOS_2027) {
+                if (!presentScenarioTypes.has(scDef.scenarioType)) {
+                    const createdSc = await BudgetScenario.create({
+                        userId,
+                        fiscalYearId: fy.id,
+                        baseBudgetId: primaryBudget?.id || null,
+                        name: scDef.name,
+                        scenarioType: scDef.scenarioType,
+                        assumptionsJson: scDef.assumptionsJson,
+                        resultsJson: { status: 'HYPOTHESIS_SEEDED', note: 'Hipótesis editable lista para simulación.' },
+                        notes: scDef.notes
+                    }, { transaction: t });
+                    allScenarios.push(createdSc);
+                    seededSummary.createdScenarios.push(scDef.scenarioType);
+                } else {
+                    seededSummary.skippedScenarios.push(scDef.scenarioType);
+                }
+            }
+
+            // 4. Default suggested Capital Allocation Rules (editable by user, never auto-executed)
             const existingRulesCount = await AllocationRule.count({
                 where: { userId, fiscalYearId: fy.id },
                 transaction: t
             });
             if (existingRulesCount === 0) {
                 const reserveFund = fundByCode.get('emergency_reserve');
+                const savingsFund = fundByCode.get('strategic_savings');
+                const investFund = fundByCode.get('future_investments');
                 await AllocationRule.bulkCreate([
                     {
                         userId,
@@ -926,7 +1465,7 @@ export class StrategicBudgetService {
                         targetBucket: 'reserve',
                         percentageBps: 6000,
                         fixedAmountMinor: '460000',
-                        notes: 'Regla sugerida configurable: priorizar reserva hasta alcanzar meta.'
+                        notes: 'Regla sugerida configurable: priorizar reserva hasta alcanzar meta provisional RD$110,000.'
                     },
                     {
                         userId,
@@ -935,25 +1474,28 @@ export class StrategicBudgetService {
                         priority: 3,
                         triggerIncomeType: 'all',
                         ruleType: 'percentage',
+                        targetFundId: savingsFund ? savingsFund.id : null,
                         targetBucket: 'savings',
                         percentageBps: 2500,
-                        notes: 'Regla sugerida configurable.'
+                        notes: 'Regla sugerida configurable (pendiente de activación manual).'
                     },
                     {
                         userId,
                         fiscalYearId: fy.id,
-                        name: 'Prioridad 4: Capitalización / Inversiones (15% capital libre)',
+                        name: 'Prioridad 4: Capitalización / Inversiones Futuras (15% capital libre)',
                         priority: 4,
                         triggerIncomeType: 'all',
                         ruleType: 'percentage',
+                        targetFundId: investFund ? investFund.id : null,
                         targetBucket: 'investment',
                         percentageBps: 1500,
-                        notes: 'Regla sugerida configurable.'
+                        notes: 'Regla sugerida configurable (pendiente de activación manual).'
                     }
                 ], { transaction: t });
+                seededSummary.createdRules = 4;
             }
 
-            // Default 2027 planning calendar events (if empty)
+            // 5. Default 2027 planning calendar events (if empty)
             const existingCalCount = await FinancialCalendarEvent.count({
                 where: { userId, fiscalYearId: fy.id },
                 transaction: t
@@ -967,6 +1509,7 @@ export class StrategicBudgetService {
                     status: 'planned'
                 }));
                 await FinancialCalendarEvent.bulkCreate(templates, { transaction: t });
+                seededSummary.createdCalendarEvents = templates.length;
             }
 
             await this.recordAudit({
@@ -975,17 +1518,56 @@ export class StrategicBudgetService {
                 entityType: 'fiscal_year',
                 entityId: fy.id,
                 action: 'INITIALIZE_2027_BLUEPRINT',
-                newValue: { draftsCreated: createdBudgets.map(b => b.code) },
+                newValue: seededSummary,
                 correlationId,
                 transaction: t
             });
 
             await t.commit();
-            return { fiscalYear: fy, budgets: createdBudgets };
+            return {
+                fiscalYear: fy,
+                budgets: createdBudgets,
+                funds: Array.from(fundByCode.values()),
+                scenarios: allScenarios,
+                seededSummary
+            };
         } catch (err) {
             await t.rollback();
             throw err;
         }
+    }
+
+    static async updateEconomicScenario(userId, fiscalYearId, scenarioId, payload, correlationId = null) {
+        await this.assertFiscalYearWritable(fiscalYearId, userId);
+        const scenario = await BudgetScenario.findOne({ where: { id: scenarioId, fiscalYearId, userId } });
+        if (!scenario) throw createHttpError(404, 'Escenario económico no encontrado.');
+
+        const prev = scenario.toJSON();
+        const prevAssumptions = scenario.assumptionsJson || {};
+        const nextAssumptions = {
+            ...prevAssumptions,
+            ...(payload.assumptions || {}),
+            isPlanningHypothesis: true
+        };
+
+        await scenario.update({
+            name: payload.name ? String(payload.name).trim().slice(0, 160) : scenario.name,
+            assumptionsJson: nextAssumptions,
+            notes: payload.notes !== undefined ? payload.notes : scenario.notes
+        });
+
+        await this.recordAudit({
+            userId,
+            fiscalYearId,
+            entityType: 'budget_scenario',
+            entityId: scenario.id,
+            action: 'UPDATE_ECONOMIC_SCENARIO',
+            previousValue: prev,
+            newValue: scenario.toJSON(),
+            correlationId
+        });
+
+        return scenario;
     }
 
     // =========================================================================

@@ -25,6 +25,7 @@ import { CapitalAllocationTab } from '../components/budget/CapitalAllocationTab'
 import { ExecutionControlTab } from '../components/budget/ExecutionControlTab';
 import { ForecastIntelligenceTab } from '../components/budget/ForecastIntelligenceTab';
 import { FinancialCalendarTab, HistoryAuditTab } from '../components/budget/CalendarAuditTabs';
+import { Initialize2027PreviewModal } from '../components/budget/Initialize2027PreviewModal';
 
 type BudgetTabId =
     | 'summary'
@@ -76,6 +77,10 @@ export const CashFlow: React.FC = () => {
 
     const [showPrintModal, setShowPrintModal] = useState(false);
     const [showCreateFyModal, setShowCreateFyModal] = useState(false);
+    const [showInitPreviewModal, setShowInitPreviewModal] = useState(false);
+    const [initPreviewLoading, setInitPreviewLoading] = useState(false);
+    const [initPreviewConfirming, setInitPreviewConfirming] = useState(false);
+    const [initPreviewData, setInitPreviewData] = useState<any>(null);
     const [newFyForm, setNewFyForm] = useState({
         year: '2027',
         currency: 'DOP',
@@ -145,17 +150,37 @@ export const CashFlow: React.FC = () => {
         }
     };
 
+    const handleOpenInitPreview = async () => {
+        setShowInitPreviewModal(true);
+        setInitPreviewLoading(true);
+        try {
+            const preview = await strategicBudgetApi.preview2027Initialization();
+            setInitPreviewData(preview);
+        } catch (err: any) {
+            toast.error(err.message || 'No se pudo cargar la vista previa de FY 2027');
+            setShowInitPreviewModal(false);
+        } finally {
+            setInitPreviewLoading(false);
+        }
+    };
+
     const handleInitialize2027 = async () => {
-        setIsLoading(true);
+        setInitPreviewConfirming(true);
         try {
             const res = await strategicBudgetApi.initialize2027Blueprint();
-            toast.success('Ejercicio FY 2027 inicializado con los 3 borradores configurables MAGNUS Intelligence.');
+            const sum = res.seededSummary;
+            const msg = sum && !sum.createdFiscalYear
+                ? `FY 2027 complementado sin sobrescribir cambios (+${sum.createdFunds?.length || 0} fondos, +${sum.createdScenarios?.length || 0} escenarios, +${sum.addedIncomes || 0} ingresos, +${sum.addedExpenses || 0} gastos).`
+                : 'Ejercicio FY 2027 inicializado con los 3 borradores, 10 fondos y 4 escenarios económicos MAGNUS Intelligence.';
+            toast.success(msg);
+            setShowInitPreviewModal(false);
             await loadFiscalYears(res.fiscalYear.id);
             setSelectedFyId(res.fiscalYear.id);
             setSelectedBudgetId(res.budgets?.[0]?.id || null);
         } catch (err: any) {
             toast.error(err.message);
-            setIsLoading(false);
+        } finally {
+            setInitPreviewConfirming(false);
         }
     };
 
@@ -256,14 +281,16 @@ export const CashFlow: React.FC = () => {
 
                     {/* Global Action Buttons */}
                     <div className="flex flex-wrap items-center gap-2">
-                        {!has2027 && (
-                            <button
-                                onClick={handleInitialize2027}
-                                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-theme-gold hover:bg-yellow-500 text-slate-950 text-xs font-bold shadow-sm transition-all"
-                            >
-                                <Sparkles size={14} /> Inicializar Borradores 2027
-                            </button>
-                        )}
+                        <button
+                            onClick={handleOpenInitPreview}
+                            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold shadow-sm transition-all ${
+                                has2027
+                                    ? 'bg-theme-gold/15 hover:bg-theme-gold/25 text-amber-700 dark:text-theme-gold border border-theme-gold/40'
+                                    : 'bg-theme-gold hover:bg-yellow-500 text-slate-950'
+                            }`}
+                        >
+                            <Sparkles size={14} /> {has2027 ? 'Comparar / Completar FY 2027' : 'Inicializar Borradores 2027'}
+                        </button>
                         <button
                             onClick={handleExportSummaryCsv}
                             disabled={!overview}
@@ -346,32 +373,57 @@ export const CashFlow: React.FC = () => {
                     )}
                 </div>
 
-                {/* 10 Contextual Secondary Sub-Navigation Tabs */}
+                {/* 10 Contextual Secondary Sub-Navigation Tabs — Grouped & Wrapped on Desktop (No harsh horizontal scrollbar) */}
                 <nav
-                    className="flex items-center gap-1 overflow-x-auto pb-1 custom-scrollbar"
+                    className="flex items-center gap-1.5 overflow-x-auto md:overflow-x-visible md:flex-wrap pb-1 md:pb-0 custom-scrollbar"
                     role="tablist"
                     aria-label="Subsecciones de Presupuesto y Flujo"
                 >
-                    {SUB_TABS.map(tab => {
-                        const Icon = tab.icon;
-                        const active = activeTab === tab.id;
-                        return (
-                            <button
-                                key={tab.id}
-                                role="tab"
-                                aria-selected={active}
-                                onClick={() => setActiveTab(tab.id)}
-                                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-all border ${
-                                    active
-                                        ? 'bg-sky-500/15 border-sky-500/40 text-sky-600 dark:text-sky-400 shadow-sm'
-                                        : 'border-transparent text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/5 hover:text-slate-900 dark:hover:text-white'
-                                }`}
-                            >
-                                <Icon size={14} aria-hidden="true" />
-                                {tab.label}
-                            </button>
-                        );
-                    })}
+                    <div className="flex items-center gap-1 flex-nowrap md:flex-wrap">
+                        {SUB_TABS.slice(0, 6).map(tab => {
+                            const Icon = tab.icon;
+                            const active = activeTab === tab.id;
+                            return (
+                                <button
+                                    key={tab.id}
+                                    role="tab"
+                                    aria-selected={active}
+                                    onClick={() => setActiveTab(tab.id)}
+                                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all border ${
+                                        active
+                                            ? 'bg-sky-500/15 border-sky-500/40 text-sky-600 dark:text-sky-400 shadow-sm'
+                                            : 'border-transparent text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/5 hover:text-slate-900 dark:hover:text-white'
+                                    }`}
+                                >
+                                    <Icon size={13} aria-hidden="true" />
+                                    {tab.label}
+                                </button>
+                            );
+                        })}
+                    </div>
+                    <span className="hidden md:inline-block h-4 w-px bg-slate-200 dark:bg-white/10 mx-1" aria-hidden="true" />
+                    <div className="flex items-center gap-1 flex-nowrap md:flex-wrap">
+                        {SUB_TABS.slice(6).map(tab => {
+                            const Icon = tab.icon;
+                            const active = activeTab === tab.id;
+                            return (
+                                <button
+                                    key={tab.id}
+                                    role="tab"
+                                    aria-selected={active}
+                                    onClick={() => setActiveTab(tab.id)}
+                                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all border ${
+                                        active
+                                            ? 'bg-sky-500/15 border-sky-500/40 text-sky-600 dark:text-sky-400 shadow-sm'
+                                            : 'border-transparent text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/5 hover:text-slate-900 dark:hover:text-white'
+                                    }`}
+                                >
+                                    <Icon size={13} aria-hidden="true" />
+                                    {tab.label}
+                                </button>
+                            );
+                        })}
+                    </div>
                 </nav>
             </header>
 
@@ -391,7 +443,7 @@ export const CashFlow: React.FC = () => {
                     </div>
                     <div className="flex flex-wrap justify-center gap-3">
                         <button
-                            onClick={handleInitialize2027}
+                            onClick={handleOpenInitPreview}
                             className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-theme-gold hover:bg-yellow-500 text-slate-950 font-bold text-sm shadow-lg"
                         >
                             <Sparkles size={16} /> Inicializar Borradores FY 2027
@@ -543,6 +595,16 @@ export const CashFlow: React.FC = () => {
                 isOpen={showPrintModal}
                 onClose={() => setShowPrintModal(false)}
                 onPrint={handlePrint}
+            />
+
+            {/* FY 2027 Initialization Preview & Diff Modal (Section 9) */}
+            <Initialize2027PreviewModal
+                isOpen={showInitPreviewModal}
+                loading={initPreviewLoading}
+                confirming={initPreviewConfirming}
+                preview={initPreviewData}
+                onClose={() => setShowInitPreviewModal(false)}
+                onConfirm={handleInitialize2027}
             />
         </div>
     );

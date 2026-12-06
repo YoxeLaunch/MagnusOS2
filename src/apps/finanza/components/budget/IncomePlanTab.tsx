@@ -200,6 +200,35 @@ export const IncomePlanTab: React.FC<Props> = ({ overview, onRefresh }) => {
                 </div>
             </div>
 
+            {/* Target Labor Income Benchmark & Existing Legacy Salary Sources Notice (Section 2) */}
+            {(overview.targetLaborIncome || (overview.historicalBaseline?.existingSalarySources || []).length > 0) && (
+                <div className="p-4 rounded-2xl bg-sky-500/5 border border-sky-500/25 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="space-y-0.5">
+                        <div className="font-bold text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
+                            <span>Ingreso Laboral Objetivo:</span>
+                            <span className="font-mono text-sky-600 dark:text-sky-400">
+                                {formatCurrency(overview.targetLaborIncome?.targetAmount || 32000, currency)}/mes
+                            </span>
+                            <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                                Proyectado · Meta Editable
+                            </span>
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Brecha mensual vs. base conservadora ({formatCurrency(proj.conservativeMonthlyAvg || 0, currency)}):{' '}
+                            <strong className="font-mono text-slate-700 dark:text-slate-200">
+                                +{formatCurrency(Math.max(0, (overview.targetLaborIncome?.targetAmount || 32000) - (proj.conservativeMonthlyAvg || 0)), currency)}
+                            </strong>
+                            {' '}· No se contabiliza como ingreso garantizado.
+                        </div>
+                    </div>
+                    {(overview.historicalBaseline?.existingSalarySources || []).length > 0 && (
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Fuentes salariales en historial previo: <strong>{overview.historicalBaseline.existingSalarySources.length}</strong> (validadas sin duplicar)
+                        </div>
+                    )}
+                </div>
+            )}
+
             {/* Action Bar */}
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-2">
