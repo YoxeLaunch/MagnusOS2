@@ -236,9 +236,16 @@ export const FundsProvisionsTab: React.FC<Props> = ({ overview, onRefresh }) => 
                                 />
                             </div>
                             <div className="mt-2 grid grid-cols-2 gap-1 text-[10px] text-slate-500 dark:text-slate-400">
-                                <span>Saldo inicial: <strong className="font-mono">{fiscalYear.openingBalanceProvisional ? 'Pendiente' : formatCurrency(fund.openingBalance || 0, currency)}</strong></span>
+                                <span>
+                                    Saldo inicial:{' '}
+                                    {fiscalYear.openingBalanceProvisional ? (
+                                        <strong className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 font-mono">Pendiente conciliación</strong>
+                                    ) : (
+                                        <strong className="font-mono text-emerald-600 dark:text-emerald-400">{formatCurrency(fund.openingBalance || 0, currency)} (Confirmado)</strong>
+                                    )}
+                                </span>
                                 <span className="text-right">Aporte escenario: <strong className="font-mono text-sky-600 dark:text-sky-400">{formatCurrency(scenarioPlanned, currency)}/mes</strong></span>
-                                <span>Ejecutado real: <strong className="font-mono">{formatCurrency(fund.currentBalance || 0, currency)}</strong></span>
+                                <span>Ejecutado real: <strong className="font-mono text-slate-700 dark:text-slate-200">{formatCurrency(fund.currentBalance || 0, currency)}</strong></span>
                                 <span className="text-right">Respaldo: <strong className={fundsSummary?.hasUnbackedFunds ? 'text-amber-500' : 'text-emerald-500'}>{fundsSummary?.hasUnbackedFunds ? 'Parcial' : 'Íntegro'}</strong></span>
                             </div>
                         </div>

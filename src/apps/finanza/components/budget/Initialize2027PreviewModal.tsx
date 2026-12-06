@@ -198,7 +198,7 @@ export const Initialize2027PreviewModal: React.FC<Props> = ({
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 <div className="rounded-xl border border-slate-200 dark:border-white/10 p-4 space-y-2">
                                     <div className="font-bold text-slate-900 dark:text-white flex items-center justify-between">
-                                        <span className="flex items-center gap-1.5"><Layers size={14} className="text-amber-500" /> 10 Fondos y Reservas (Saldo inicial RD$0.00)</span>
+                                        <span className="flex items-center gap-1.5"><Layers size={14} className="text-amber-500" /> 10 Fondos y Reservas (Apertura pendiente · Ejecutado RD$0.00)</span>
                                         <span className="text-[10px] text-slate-400">+{preview.missingCounts?.funds ?? 0} nuevos</span>
                                     </div>
                                     <div className="space-y-1.5 max-h-44 overflow-y-auto custom-scrollbar pr-1">

@@ -374,6 +374,25 @@ export const ForecastIntelligenceTab: React.FC<Props> = ({ overview, onRefresh }
                         </div>
                     </div>
 
+                    {/* Visible December Incomplete Period Box (Condition #7 — Visible but excluded from complete-month averages) */}
+                    {historicalBaseline.decemberSummary && (
+                        <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                            <div className="flex items-center gap-2">
+                                <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300 font-mono uppercase text-[10px] font-bold">
+                                    Diciembre {historicalBaseline.referenceYear} · Incompleto
+                                </span>
+                                <span className="text-slate-700 dark:text-slate-200">
+                                    Visible para trazabilidad ({historicalBaseline.decemberSummary.txCount} movs) — excluido de promedios y medianas de meses completos.
+                                </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-3 font-mono text-slate-700 dark:text-slate-200">
+                                <span>Ingresos: <strong className="text-emerald-600 dark:text-emerald-400">{formatCurrency(historicalBaseline.decemberSummary.income || 0, currency)}</strong></span>
+                                <span>Gastos: <strong className="text-red-500">{formatCurrency(historicalBaseline.decemberSummary.expense || 0, currency)}</strong></span>
+                                <span>Transf.: <strong className="text-sky-500">{formatCurrency(historicalBaseline.decemberSummary.internalTransfers || 0, currency)}</strong></span>
+                            </div>
+                        </div>
+                    )}
+
                     {(historicalBaseline.recurringCategories || []).length > 0 && (
                         <div className="overflow-x-auto custom-scrollbar">
                             <table className="w-full text-[11px] text-left">
