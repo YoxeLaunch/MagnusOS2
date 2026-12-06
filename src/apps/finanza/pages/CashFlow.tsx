@@ -427,33 +427,50 @@ export const CashFlow: React.FC = () => {
                 </nav>
             </header>
 
-            {/* Empty Onboarding State (No Fiscal Years Yet) */}
+            {/* Empty Onboarding State (No Fiscal Years Yet) + Direct 2026 Historical Ledger Access */}
             {!isLoading && fiscalYears.length === 0 && (
-                <div className="p-10 rounded-3xl bg-white dark:bg-neutral-900/70 border border-theme-gold/30 text-center space-y-5">
-                    <div className="w-14 h-14 mx-auto rounded-2xl bg-theme-gold/15 border border-theme-gold/30 flex items-center justify-center text-theme-gold">
-                        <Sparkles size={26} />
+                <div className="space-y-6">
+                    <div className="p-8 md:p-10 rounded-3xl bg-white dark:bg-neutral-900/70 border border-theme-gold/30 text-center space-y-5">
+                        <div className="w-14 h-14 mx-auto rounded-2xl bg-theme-gold/15 border border-theme-gold/30 flex items-center justify-center text-theme-gold">
+                            <Sparkles size={26} />
+                        </div>
+                        <div className="max-w-xl mx-auto space-y-2">
+                            <h3 className="text-xl font-serif font-bold text-slate-900 dark:text-white">
+                                Inicia tu Gobernanza Presupuestaria Estratégica (2027–2030)
+                            </h3>
+                            <p className="text-sm text-slate-500 dark:text-slate-400">
+                                Inicializa el ejercicio <strong>FY 2027</strong> con los 3 borradores de referencia MAGNUS Intelligence (Original RD$20,500, Conservador Corregido RD$20,750 y Estratégico Ampliado RD$22,900) o crea un ejercicio desde cero. Ningún borrador se aprueba automáticamente.
+                            </p>
+                        </div>
+                        <div className="flex flex-wrap justify-center gap-3">
+                            <button
+                                onClick={handleOpenInitPreview}
+                                className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-theme-gold hover:bg-yellow-500 text-slate-950 font-bold text-sm shadow-lg"
+                            >
+                                <Sparkles size={16} /> Inicializar Borradores FY 2027
+                            </button>
+                            <button
+                                onClick={() => setShowCreateFyModal(true)}
+                                className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 dark:bg-white/10 text-white font-semibold text-sm"
+                            >
+                                <Plus size={16} /> Crear Ejercicio desde Cero
+                            </button>
+                        </div>
                     </div>
-                    <div className="max-w-xl mx-auto space-y-2">
-                        <h3 className="text-xl font-serif font-bold text-slate-900 dark:text-white">
-                            Inicia tu Gobernanza Presupuestaria Estratégica (2027–2030)
-                        </h3>
-                        <p className="text-sm text-slate-500 dark:text-slate-400">
-                            Inicializa el ejercicio <strong>FY 2027</strong> con los 3 borradores de referencia MAGNUS Intelligence (Original RD$20,500, Conservador Corregido RD$20,750 y Estratégico Ampliado RD$22,900) o crea un ejercicio desde cero. Ningún borrador se aprueba automáticamente.
-                        </p>
-                    </div>
-                    <div className="flex flex-wrap justify-center gap-3">
-                        <button
-                            onClick={handleOpenInitPreview}
-                            className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-theme-gold hover:bg-yellow-500 text-slate-950 font-bold text-sm shadow-lg"
-                        >
-                            <Sparkles size={16} /> Inicializar Borradores FY 2027
-                        </button>
-                        <button
-                            onClick={() => setShowCreateFyModal(true)}
-                            className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 dark:bg-white/10 text-white font-semibold text-sm"
-                        >
-                            <Plus size={16} /> Crear Ejercicio desde Cero
-                        </button>
+
+                    {/* Preserved 2026 Flujo Real (Ledger) always accessible even without FY 2027 */}
+                    <div className="p-6 rounded-2xl bg-white dark:bg-neutral-900/70 border border-slate-200 dark:border-white/10 space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-white/10 pb-3">
+                            <div>
+                                <h4 className="text-sm font-serif font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                                    <ShieldCheck size={16} className="text-emerald-500" /> Flujo Real Histórico 2026 (Ledger — Solo Lectura)
+                                </h4>
+                                <p className="text-xs text-slate-400">
+                                    Accesible de forma independiente sin depender de la creación de FY 2027.
+                                </p>
+                            </div>
+                        </div>
+                        <LedgerCashFlowView defaultStartDate="2026-01-01" defaultEndDate="2026-12-31" currency="DOP" />
                     </div>
                 </div>
             )}
@@ -654,7 +671,28 @@ const LedgerCashFlowView: React.FC<{
                         Fuente centralizada: LedgerReadService (sin duplicar registros)
                     </span>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <button
+                        type="button"
+                        onClick={() => { setStartDate('2026-01-01'); setEndDate('2026-12-31'); }}
+                        className={`px-2.5 py-1.5 rounded-lg border font-semibold ${startDate.startsWith('2026') ? 'bg-sky-500/15 border-sky-500/40 text-sky-600 dark:text-sky-400' : 'bg-slate-50 dark:bg-white/5 border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300'}`}
+                    >
+                        Histórico 2026
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => { setStartDate('2027-01-01'); setEndDate('2027-12-31'); }}
+                        className={`px-2.5 py-1.5 rounded-lg border font-semibold ${startDate.startsWith('2027') ? 'bg-sky-500/15 border-sky-500/40 text-sky-600 dark:text-sky-400' : 'bg-slate-50 dark:bg-white/5 border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300'}`}
+                    >
+                        Año 2027
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => { setStartDate(''); setEndDate(''); }}
+                        className={`px-2.5 py-1.5 rounded-lg border font-semibold ${!startDate && !endDate ? 'bg-sky-500/15 border-sky-500/40 text-sky-600 dark:text-sky-400' : 'bg-slate-50 dark:bg-white/5 border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300'}`}
+                    >
+                        Todo
+                    </button>
                     <DatePicker size="sm" align="right" placeholder="Desde" value={startDate} onChange={setStartDate} className="w-36" />
                     <span className="text-xs text-slate-400 font-bold">-</span>
                     <DatePicker size="sm" align="right" placeholder="Hasta" value={endDate} onChange={setEndDate} className="w-36" />
