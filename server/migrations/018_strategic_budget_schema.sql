@@ -370,7 +370,7 @@ CREATE TABLE IF NOT EXISTS public.budget_mpi_baskets (
     current_price_minor BIGINT CHECK (current_price_minor IS NULL OR current_price_minor > 0),
     unit VARCHAR(40) NOT NULL DEFAULT 'unidad',
     base_date DATE NOT NULL,
-    current_date DATE,
+    current_price_date DATE,
     price_source VARCHAR(120) NOT NULL DEFAULT 'manual',
     volume_change_excluded BOOLEAN NOT NULL DEFAULT TRUE,
     notes TEXT,

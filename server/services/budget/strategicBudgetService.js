@@ -274,8 +274,18 @@ export class StrategicBudgetService {
         }
 
         const fuelPrices = {
-            gasolina_regular: sources.fuels.GASOLINA_REGULAR?.price || sources.fuels.gasolina_regular?.price || null,
-            gasolina_premium: sources.fuels.GASOLINA_PREMIUM?.price || sources.fuels.gasolina_premium?.price || null
+            gasolina_regular:
+                sources.fuels.gasoline_regular?.price ??
+                sources.fuels.GASOLINE_REGULAR?.price ??
+                sources.fuels.GASOLINA_REGULAR?.price ??
+                sources.fuels.gasolina_regular?.price ??
+                null,
+            gasolina_premium:
+                sources.fuels.gasoline_premium?.price ??
+                sources.fuels.GASOLINE_PREMIUM?.price ??
+                sources.fuels.GASOLINA_PREMIUM?.price ??
+                sources.fuels.gasolina_premium?.price ??
+                null
         };
 
         return { fxRates: rates, fuelPrices, sources };

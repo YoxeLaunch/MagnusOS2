@@ -487,7 +487,7 @@ export const BudgetMpiBasket = sequelize.define('BudgetMpiBasket', {
     currentPriceMinor: { type: DataTypes.BIGINT, allowNull: true, field: 'current_price_minor' },
     unit: { type: DataTypes.STRING(40), allowNull: false, defaultValue: 'unidad' },
     baseDate: { type: DataTypes.DATEONLY, allowNull: false, field: 'base_date' },
-    currentDate: { type: DataTypes.DATEONLY, allowNull: true, field: 'current_date' },
+    currentDate: { type: DataTypes.DATEONLY, allowNull: true, field: 'current_price_date' },
     priceSource: { type: DataTypes.STRING(120), allowNull: false, defaultValue: 'manual', field: 'price_source' },
     volumeChangeExcluded: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true, field: 'volume_change_excluded' },
     notes: { type: DataTypes.TEXT, allowNull: true }
