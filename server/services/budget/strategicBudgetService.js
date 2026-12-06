@@ -81,13 +81,36 @@ const createHttpError = (status, message) => {
 };
 
 const parseMinorInput = (minorValue, decimalValue) => {
-    if (minorValue !== undefined && minorValue !== null && minorValue !== '') {
-        return toBigIntSafe(minorValue);
+    try {
+        if (minorValue !== undefined && minorValue !== null && minorValue !== '') {
+            if (typeof minorValue === 'number' && !Number.isFinite(minorValue)) {
+                throw createHttpError(400, 'Importe numérico inválido (NaN/Infinity).');
+            }
+            const str = String(minorValue).trim();
+            if (!/^[+-]?\d+$/.test(str)) {
+                throw createHttpError(400, 'Importe en centavos inválido.');
+            }
+            const val = BigInt(str);
+            if (val < -9000000000000000n || val > 9000000000000000n) {
+                throw createHttpError(400, 'Importe excede el rango seguro permitido.');
+            }
+            return val;
+        }
+        if (decimalValue !== undefined && decimalValue !== null && decimalValue !== '') {
+            if (typeof decimalValue === 'number' && !Number.isFinite(decimalValue)) {
+                throw createHttpError(400, 'Importe numérico inválido (NaN/Infinity).');
+            }
+            const val = toMinorUnitsBigInt(decimalValue);
+            if (val < -9000000000000000n || val > 9000000000000000n) {
+                throw createHttpError(400, 'Importe excede el rango seguro permitido.');
+            }
+            return val;
+        }
+        return 0n;
+    } catch (err) {
+        if (err?.status) throw err;
+        throw createHttpError(400, `Importe monetario inválido: ${err.message}`);
     }
-    if (decimalValue !== undefined && decimalValue !== null && decimalValue !== '') {
-        return toMinorUnitsBigInt(decimalValue);
-    }
-    return 0n;
 };
 
 export class StrategicBudgetService {
@@ -143,8 +166,9 @@ export class StrategicBudgetService {
                 order: [['observed_at', 'DESC']]
             }).catch(() => null);
 
-            if (latestUsdFx?.sellRate) {
-                rates.USD = Number(latestUsdFx.sellRate);
+            const fxSell = latestUsdFx?.sellExact ?? latestUsdFx?.sell ?? latestUsdFx?.mid;
+            if (fxSell && Number(fxSell) > 0) {
+                rates.USD = Number(fxSell);
                 sources.fx = {
                     status: 'ONLINE',
                     usdDop: rates.USD,
@@ -179,28 +203,28 @@ export class StrategicBudgetService {
         try {
             const inflObs = await MacroObservation.findOne({
                 where: { indicatorId: 'INFLATION_YOY' },
-                order: [['period_date', 'DESC']]
+                order: [['observed_at', 'DESC'], ['id', 'DESC']]
             }).catch(() => null);
             if (inflObs) {
                 sources.inflation = {
                     status: 'ONLINE',
                     value: Number(inflObs.value),
-                    unit: '%',
-                    observedAt: inflObs.periodDate || inflObs.publishedAt,
+                    unit: inflObs.unit || '%',
+                    observedAt: inflObs.referencePeriod || inflObs.observedAt || inflObs.publishedAt,
                     source: inflObs.source || 'BCRD'
                 };
             }
 
             const tpmObs = await MacroObservation.findOne({
                 where: { indicatorId: 'TPM' },
-                order: [['period_date', 'DESC']]
+                order: [['observed_at', 'DESC'], ['id', 'DESC']]
             }).catch(() => null);
             if (tpmObs) {
                 sources.tpm = {
                     status: 'ONLINE',
                     value: Number(tpmObs.value),
-                    unit: '%',
-                    observedAt: tpmObs.periodDate || tpmObs.publishedAt,
+                    unit: tpmObs.unit || '%',
+                    observedAt: tpmObs.referencePeriod || tpmObs.observedAt || tpmObs.publishedAt,
                     source: tpmObs.source || 'BCRD'
                 };
             }
@@ -874,8 +898,18 @@ export class StrategicBudgetService {
                     {
                         userId,
                         fiscalYearId: fy.id,
-                        name: 'Prioridad 1: Completar Reserva de Emergencia (60% capital libre hasta meta)',
+                        name: 'Regla de Protección: Suspender asignaciones discrecionales en déficit',
                         priority: 1,
+                        triggerIncomeType: 'all',
+                        ruleType: 'deficit_suspend',
+                        targetBucket: 'unallocated',
+                        percentageBps: 0
+                    },
+                    {
+                        userId,
+                        fiscalYearId: fy.id,
+                        name: 'Prioridad 2: Completar Reserva de Emergencia (60% capital libre hasta meta)',
+                        priority: 2,
                         triggerIncomeType: 'all',
                         ruleType: 'fill_target',
                         targetFundId: reserveFund ? reserveFund.id : null,
@@ -887,8 +921,8 @@ export class StrategicBudgetService {
                     {
                         userId,
                         fiscalYearId: fy.id,
-                        name: 'Prioridad 2: Ahorro Estratégico (25% capital libre)',
-                        priority: 2,
+                        name: 'Prioridad 3: Ahorro Estratégico (25% capital libre)',
+                        priority: 3,
                         triggerIncomeType: 'all',
                         ruleType: 'percentage',
                         targetBucket: 'savings',
@@ -898,23 +932,13 @@ export class StrategicBudgetService {
                     {
                         userId,
                         fiscalYearId: fy.id,
-                        name: 'Prioridad 3: Capitalización / Inversiones (15% capital libre)',
-                        priority: 3,
+                        name: 'Prioridad 4: Capitalización / Inversiones (15% capital libre)',
+                        priority: 4,
                         triggerIncomeType: 'all',
                         ruleType: 'percentage',
                         targetBucket: 'investment',
                         percentageBps: 1500,
                         notes: 'Regla sugerida configurable.'
-                    },
-                    {
-                        userId,
-                        fiscalYearId: fy.id,
-                        name: 'Regla de Protección: Suspender asignaciones discrecionales en déficit',
-                        priority: 0,
-                        triggerIncomeType: 'all',
-                        ruleType: 'deficit_suspend',
-                        targetBucket: 'unallocated',
-                        percentageBps: 0
                     }
                 ], { transaction: t });
             }
@@ -1653,6 +1677,27 @@ export class StrategicBudgetService {
             const amountMinor = parseMinorInput(payload.amountMinor, payload.amount);
             if (amountMinor <= 0n) {
                 throw createHttpError(400, 'El importe del movimiento debe ser mayor que cero.');
+            }
+
+            if (movementType === 'transfer_out') {
+                if (!payload.counterpartyFundId) {
+                    throw createHttpError(400, 'Debe especificar el fondo destino (counterpartyFundId) para una transferencia entre fondos.');
+                }
+                if (payload.counterpartyFundId === fund.id) {
+                    throw createHttpError(400, 'No se puede transferir un fondo hacia sí mismo.');
+                }
+            }
+
+            // Enforce sufficient fund balance invariant on outflows (withdrawal, transfer_out, fee)
+            if (movementType === 'withdrawal' || movementType === 'transfer_out' || movementType === 'fee') {
+                const existingMovs = await FundMovement.findAll({ where: { fundId: fund.id }, transaction: t });
+                const currentCalc = computeFundBalanceMinor(fund.openingBalanceMinor, existingMovs);
+                if (amountMinor > currentCalc.finalBalanceMinor) {
+                    throw createHttpError(
+                        409,
+                        `Fondos insuficientes en "${fund.name}": saldo disponible ${fromMinorUnits(currentCalc.finalBalanceMinor)}, solicitado ${fromMinorUnits(amountMinor)}.`
+                    );
+                }
             }
 
             if (payload.ledgerTransactionId) {

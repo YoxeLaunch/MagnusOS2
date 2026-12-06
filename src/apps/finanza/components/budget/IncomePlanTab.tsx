@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus, Trash2, ShieldCheck, TrendingUp, AlertCircle, Calculator } from 'lucide-react';
+import { Plus, Trash2, Pencil, ShieldCheck, TrendingUp, AlertCircle, Calculator } from 'lucide-react';
 import { formatCurrency } from '../../utils/calculations';
 import { SUGGESTED_RATES, calculateISR } from '../../utils/salaryCalculations';
 import { ExecutiveOverviewResponse, strategicBudgetApi } from '../../api/strategicBudgetApi';
@@ -34,6 +34,7 @@ export const IncomePlanTab: React.FC<Props> = ({ overview, onRefresh }) => {
     const ded = proj.deductionsBreakdown || {};
 
     const [showForm, setShowForm] = useState(false);
+    const [editingId, setEditingId] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
     const [form, setForm] = useState({
         name: '',
@@ -66,12 +67,38 @@ export const IncomePlanTab: React.FC<Props> = ({ overview, onRefresh }) => {
         setForm(prev => ({ ...prev, afp: String(afp), sfs: String(sfs), isr: String(isr) }));
     };
 
+    const handleEdit = (item: any) => {
+        setEditingId(item.id);
+        setForm({
+            name: item.name || '',
+            conceptId: item.conceptId || '',
+            category: item.category || 'Salario',
+            incomeClass: item.incomeClass || 'fixed_salary',
+            recurrenceType: item.recurrenceType || 'recurring',
+            certaintyLevel: item.certaintyLevel || 'guaranteed',
+            grossAmount: String(item.grossAmount ?? ''),
+            afp: String(item.afp ?? 0),
+            sfs: String(item.sfs ?? 0),
+            isr: String(item.isr ?? 0),
+            currency: item.currency || 'DOP',
+            frequency: item.frequency || 'Mensual',
+            validFrom: item.validFrom || `${fiscalYear?.year || 2027}-01-01`,
+            validTo: item.validTo || `${fiscalYear?.year || 2027}-12-31`,
+            includeInConservative: Boolean(item.includeInConservative),
+            includeInExpected: Boolean(item.includeInExpected),
+            includeInFavorable: Boolean(item.includeInFavorable),
+            expectedWeightPct: Number(item.expectedWeightPct ?? 100),
+            notes: item.notes || ''
+        });
+        setShowForm(true);
+    };
+
     const handleCreate = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!budget) return;
         setSaving(true);
         try {
-            await strategicBudgetApi.createIncomeItem(budget.id, {
+            const payload = {
                 name: form.name,
                 conceptId: form.conceptId || undefined,
                 category: form.category,
@@ -91,9 +118,16 @@ export const IncomePlanTab: React.FC<Props> = ({ overview, onRefresh }) => {
                 includeInFavorable: form.includeInFavorable,
                 expectedWeightPct: Number(form.expectedWeightPct),
                 notes: form.notes
-            });
-            toast.success('Fuente de ingreso registrada.');
+            };
+            if (editingId) {
+                await strategicBudgetApi.updateIncomeItem(budget.id, editingId, payload);
+                toast.success('Fuente de ingreso actualizada.');
+            } else {
+                await strategicBudgetApi.createIncomeItem(budget.id, payload);
+                toast.success('Fuente de ingreso registrada.');
+            }
             setShowForm(false);
+            setEditingId(null);
             setForm(prev => ({ ...prev, name: '', grossAmount: '', afp: '', sfs: '', isr: '', notes: '' }));
             await onRefresh();
         } catch (err: any) {
@@ -173,7 +207,7 @@ export const IncomePlanTab: React.FC<Props> = ({ overview, onRefresh }) => {
                     <span>Las recuperaciones de préstamos, reembolsos, transferencias internas y ajustes se excluyen automáticamente del ingreso económico.</span>
                 </div>
                 <button
-                    onClick={() => setShowForm(v => !v)}
+                    onClick={() => { setEditingId(null); setShowForm(v => !v); }}
                     className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm"
                 >
                     <Plus size={15} /> Nueva Fuente de Ingreso
@@ -268,8 +302,8 @@ export const IncomePlanTab: React.FC<Props> = ({ overview, onRefresh }) => {
                         </div>
                     </div>
                     <div className="flex justify-end gap-2">
-                        <button type="button" onClick={() => setShowForm(false)} className="px-3 py-1.5 rounded-xl text-xs text-slate-500">Cancelar</button>
-                        <button type="submit" disabled={saving} className="px-4 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold disabled:opacity-50">Guardar Fuente</button>
+                        <button type="button" onClick={() => { setShowForm(false); setEditingId(null); }} className="px-3 py-1.5 rounded-xl text-xs text-slate-500">Cancelar</button>
+                        <button type="submit" disabled={saving} className="px-4 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold disabled:opacity-50">{editingId ? 'Actualizar Fuente' : 'Guardar Fuente'}</button>
                     </div>
                 </form>
             )}
@@ -340,11 +374,20 @@ export const IncomePlanTab: React.FC<Props> = ({ overview, onRefresh }) => {
                                                 {item.includeInFavorable && <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-500">F</span>}
                                             </div>
                                         </td>
-                                        <td className="p-4 text-center">
+                                        <td className="p-4 text-center whitespace-nowrap">
+                                            <button
+                                                onClick={() => handleEdit(item)}
+                                                className="p-1.5 rounded-lg text-slate-400 hover:text-sky-500 hover:bg-sky-500/10 mr-1"
+                                                title="Editar fuente"
+                                                aria-label={`Editar ${item.name}`}
+                                            >
+                                                <Pencil size={14} />
+                                            </button>
                                             <button
                                                 onClick={() => handleDelete(item.id)}
                                                 className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10"
                                                 title="Eliminar fuente"
+                                                aria-label={`Eliminar ${item.name}`}
                                             >
                                                 <Trash2 size={14} />
                                             </button>

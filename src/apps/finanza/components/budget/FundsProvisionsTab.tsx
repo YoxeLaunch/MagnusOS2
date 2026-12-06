@@ -28,6 +28,7 @@ export const FundsProvisionsTab: React.FC<Props> = ({ overview, onRefresh }) => 
         movementType: 'contribution',
         amount: '',
         date: new Date().toISOString().slice(0, 10),
+        counterpartyFundId: '',
         notes: ''
     });
 
@@ -59,6 +60,7 @@ export const FundsProvisionsTab: React.FC<Props> = ({ overview, onRefresh }) => 
                 movementType: moveForm.movementType,
                 amount: parseFloat(moveForm.amount) || 0,
                 date: moveForm.date,
+                counterpartyFundId: moveForm.movementType === 'transfer_out' ? (moveForm.counterpartyFundId || null) : null,
                 notes: moveForm.notes
             });
             if (res.backingAudit?.hasUnbackedFunds) {
@@ -67,7 +69,7 @@ export const FundsProvisionsTab: React.FC<Props> = ({ overview, onRefresh }) => 
                 toast.success('Movimiento de fondo registrado sin duplicar gasto.');
             }
             setActiveMoveFundId(null);
-            setMoveForm({ movementType: 'contribution', amount: '', date: new Date().toISOString().slice(0, 10), notes: '' });
+            setMoveForm({ movementType: 'contribution', amount: '', date: new Date().toISOString().slice(0, 10), counterpartyFundId: '', notes: '' });
             await onRefresh();
         } catch (err: any) {
             toast.error(err.message);
@@ -166,9 +168,23 @@ export const FundsProvisionsTab: React.FC<Props> = ({ overview, onRefresh }) => 
                         <select value={moveForm.movementType} onChange={e => setMoveForm({ ...moveForm, movementType: e.target.value })} className="px-3 py-2 rounded-xl bg-white dark:bg-black/30 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white">
                             <option value="contribution">Aporte al fondo (+)</option>
                             <option value="withdrawal">Retiro / Uso del fondo (−)</option>
+                            <option value="transfer_out">Transferir a otro fondo (→)</option>
                             <option value="yield">Rendimiento asignado (+)</option>
                             <option value="fee">Comisión aplicable (−)</option>
                         </select>
+                        {moveForm.movementType === 'transfer_out' && (
+                            <select
+                                required
+                                value={moveForm.counterpartyFundId}
+                                onChange={e => setMoveForm({ ...moveForm, counterpartyFundId: e.target.value })}
+                                className="px-3 py-2 rounded-xl bg-white dark:bg-black/30 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white"
+                            >
+                                <option value="">Seleccionar fondo destino...</option>
+                                {(funds || []).filter((f: any) => f.id !== activeMoveFundId).map((f: any) => (
+                                    <option key={f.id} value={f.id}>{f.name}</option>
+                                ))}
+                            </select>
+                        )}
                         <input type="number" step="0.01" required placeholder="Importe" value={moveForm.amount} onChange={e => setMoveForm({ ...moveForm, amount: e.target.value })} className="px-3 py-2 rounded-xl bg-white dark:bg-black/30 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white" />
                         <input type="date" value={moveForm.date} onChange={e => setMoveForm({ ...moveForm, date: e.target.value })} className="px-3 py-2 rounded-xl bg-white dark:bg-black/30 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white" />
                         <input placeholder="Notas / referencia" value={moveForm.notes} onChange={e => setMoveForm({ ...moveForm, notes: e.target.value })} className="px-3 py-2 rounded-xl bg-white dark:bg-black/30 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white" />

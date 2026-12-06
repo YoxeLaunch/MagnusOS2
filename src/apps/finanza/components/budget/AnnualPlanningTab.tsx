@@ -28,7 +28,45 @@ export const AnnualPlanningTab: React.FC<Props> = ({
     const [newDraftName, setNewDraftName] = useState('');
     const [revisionReason, setRevisionReason] = useState('');
     const [closeReason, setCloseReason] = useState('');
+    const [reopenReason, setReopenReason] = useState('');
+    const [reserveTargetInput, setReserveTargetInput] = useState(String(fiscalYear?.emergencyReserveTarget ?? 110000));
+    const [openingBalInput, setOpeningBalInput] = useState(String(fiscalYear?.openingBalance ?? 0));
     const [busy, setBusy] = useState(false);
+
+    const handleSaveFyParams = async (confirmOpening = false) => {
+        setBusy(true);
+        try {
+            await strategicBudgetApi.updateFiscalYear(fiscalYear.id, {
+                emergencyReserveTarget: parseFloat(reserveTargetInput) || 0,
+                openingBalance: parseFloat(openingBalInput) || 0,
+                ...(confirmOpening ? { openingBalanceProvisional: false } : {})
+            });
+            toast.success(confirmOpening ? 'Saldo de apertura conciliado y parámetros actualizados.' : 'Parámetros de reserva y apertura guardados.');
+            await onRefresh();
+        } catch (err: any) {
+            toast.error(err.message);
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const handleReopenFy = async () => {
+        if (!reopenReason.trim() || reopenReason.trim().length < 5) {
+            toast.error('Ingrese un motivo auditable (mínimo 5 caracteres) para reabrir.');
+            return;
+        }
+        setBusy(true);
+        try {
+            await strategicBudgetApi.updateFiscalYear(fiscalYear.id, { action: 'reopen', reason: reopenReason.trim() });
+            setReopenReason('');
+            toast.success(`FY ${fiscalYear.year} reabierto mediante procedimiento auditado.`);
+            await onRefresh();
+        } catch (err: any) {
+            toast.error(err.message);
+        } finally {
+            setBusy(false);
+        }
+    };
 
     const activeVersion = (versions || []).find((v: any) => v.versionNumber === budget?.activeVersionNumber);
     const isFrozen = activeVersion?.status === 'frozen';
@@ -225,6 +263,80 @@ export const AnnualPlanningTab: React.FC<Props> = ({
                                 className="w-full flex items-center justify-center gap-1.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold"
                             >
                                 <Plus size={14} /> Crear Revisión v{(budget?.activeVersionNumber || 1) + 1}
+                            </button>
+                        </div>
+                    )}
+
+                    {/* Emergency Reserve Target & Opening Balance Reconciliation */}
+                    {fiscalYear.status !== 'closed' && (
+                        <div className="pt-3 border-t border-slate-100 dark:border-white/5 space-y-2 text-xs">
+                            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                                Meta Reserva y Saldo Inicial
+                            </div>
+                            <div className="grid grid-cols-2 gap-2">
+                                <div>
+                                    <label className="text-[10px] text-slate-400">Meta Reserva ({currency})</label>
+                                    <input
+                                        type="number"
+                                        step="100"
+                                        value={reserveTargetInput}
+                                        onChange={e => setReserveTargetInput(e.target.value)}
+                                        className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-black/30 border border-slate-200 dark:border-white/10 font-mono text-slate-900 dark:text-white"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="text-[10px] text-slate-400">Saldo Apertura ({currency})</label>
+                                    <input
+                                        type="number"
+                                        step="0.01"
+                                        value={openingBalInput}
+                                        onChange={e => setOpeningBalInput(e.target.value)}
+                                        className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-black/30 border border-slate-200 dark:border-white/10 font-mono text-slate-900 dark:text-white"
+                                    />
+                                </div>
+                            </div>
+                            <div className="flex gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => handleSaveFyParams(false)}
+                                    disabled={busy}
+                                    className="flex-1 py-1.5 rounded-lg bg-slate-100 dark:bg-white/10 hover:bg-slate-200 dark:hover:bg-white/20 text-slate-700 dark:text-slate-200 font-semibold"
+                                >
+                                    Guardar Metas
+                                </button>
+                                {fiscalYear.openingBalanceProvisional && (
+                                    <button
+                                        type="button"
+                                        onClick={() => handleSaveFyParams(true)}
+                                        disabled={busy}
+                                        className="flex-1 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-600 dark:text-emerald-400 font-semibold"
+                                    >
+                                        Confirmar Apertura
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Audited Reopen if Closed */}
+                    {fiscalYear.status === 'closed' && (
+                        <div className="pt-3 border-t border-slate-100 dark:border-white/5 space-y-2">
+                            <div className="text-[11px] font-bold uppercase tracking-wider text-amber-500">
+                                Ejercicio Cerrado (Protegido)
+                            </div>
+                            <input
+                                type="text"
+                                value={reopenReason}
+                                onChange={e => setReopenReason(e.target.value)}
+                                placeholder="Motivo auditable para reapertura..."
+                                className="w-full px-3 py-1.5 rounded-lg text-xs bg-slate-50 dark:bg-black/30 border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white"
+                            />
+                            <button
+                                onClick={handleReopenFy}
+                                disabled={busy}
+                                className="w-full py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-600 dark:text-amber-300 text-xs font-bold"
+                            >
+                                Reabrir FY {fiscalYear.year} (Auditado)
                             </button>
                         </div>
                     )}
