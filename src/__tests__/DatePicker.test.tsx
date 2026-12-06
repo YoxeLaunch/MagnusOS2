@@ -21,7 +21,7 @@ describe('DatePicker Component', () => {
     test('renders with label and initial value', () => {
         render(<DatePicker value="2026-01-15" onChange={mockOnChange} label="Select Date" />);
         expect(screen.getByText('Select Date')).toBeInTheDocument();
-        expect(screen.getByText('15/01/2026')).toBeInTheDocument();
+        expect(screen.getByText('15 Ene 2026')).toBeInTheDocument();
     });
 
     test('opens calendar on click', () => {
@@ -39,7 +39,7 @@ describe('DatePicker Component', () => {
 
     test('selects a date correctly', () => {
         render(<DatePicker value="2026-01-01" onChange={mockOnChange} />);
-        fireEvent.click(screen.getByText('01/01/2026')); // Open
+        fireEvent.click(screen.getByText('01 Ene 2026')); // Open
 
         // Click on day 15
         const day15 = screen.getByText('15');
@@ -50,7 +50,7 @@ describe('DatePicker Component', () => {
 
     test('navigates months', () => {
         render(<DatePicker value="2026-01-01" onChange={mockOnChange} />);
-        fireEvent.click(screen.getByText('01/01/2026')); // Open
+        fireEvent.click(screen.getByText('01 Ene 2026')); // Open
 
         const nextBtn = screen.getByTestId('icon-chevron-right').parentElement!;
         fireEvent.click(nextBtn);
