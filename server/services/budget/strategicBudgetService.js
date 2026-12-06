@@ -832,7 +832,7 @@ export class StrategicBudgetService {
                 where: {
                     userId,
                     date: { [Op.between]: [startDate, endDate] },
-                    status: { [Op.ne]: 'void' }
+                    status: { [Op.in]: ['pending', 'cleared', 'reconciled'] }
                 },
                 include: [
                     {
