@@ -4,7 +4,7 @@
 - **Rama auditada:** `feat/strategic-budget-2027` (commits `40faa6b` → `dc1f56d`)
 - **Base de comparación:** `main` (`22e0bf5`) — `LedgerReadService` + `calculations.ts` legados
 - **Motor validado:** PostgreSQL 16.13 aislado (`magnus_preprod_pg`, puerto loopback `127.0.0.1:5435`) con triggers reales de partida doble (`001_ledger_balance_constraint_trigger.sql`)
-- **Prueba ejecutable de respaldo:** [`tests/integration/postgresStrategicBudgetCertification.test.js`](file:///home/osvaldo/auditorias/MAGNUS_STRATEGIC_BUDGET_2027/worktree-strategic-budget/tests/integration/postgresStrategicBudgetCertification.test.js) (`PG-02` & `PG-03`)
+- **Prueba ejecutable de respaldo:** [`tests/integration/postgresStrategicBudgetCertification.test.js`](../../tests/integration/postgresStrategicBudgetCertification.test.js) (`PG-02` & `PG-03`)
 
 ---
 

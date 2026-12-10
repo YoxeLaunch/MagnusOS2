@@ -14,7 +14,9 @@
   <img src="https://img.shields.io/badge/Security_Level-Hardened_(Phase_II_Certified)-10B981?style=for-the-badge&logo=shield&logoColor=white" alt="Security Classification" />
   <img src="https://img.shields.io/badge/MECE_Engine-Phase_1C_Active_(Merkle_Audit)-06B6D4?style=for-the-badge&logo=databricks&logoColor=white" alt="MECE Engine" />
   <img src="https://img.shields.io/badge/SB_Banking_Engine-Dynamic_Cutoff_(SB_v2_Canonical)-8B5CF6?style=for-the-badge&logo=bank&logoColor=white" alt="SB Banking Engine" />
-  <img src="https://img.shields.io/badge/Tests-91%2F91_Passing_(100%25_Green)-brightgreen?style=for-the-badge&logo=jest&logoColor=white" alt="Tests" />
+  <img src="https://img.shields.io/badge/Strategic_Budget-FY_2027--2030_Active_(MCAM)-F59E0B?style=for-the-badge&logo=cashapp&logoColor=white" alt="Strategic Budget" />
+  <img src="https://img.shields.io/badge/Tests-102_Backend_%2B_6_UI_Passing-brightgreen?style=for-the-badge&logo=jest&logoColor=white" alt="Tests" />
+  <img src="https://img.shields.io/badge/Migrations-000_to_018_(Zero_Drift)-0EA5E9?style=for-the-badge&logo=postgresql&logoColor=white" alt="Migrations" />
   <img src="https://img.shields.io/badge/Ledger-Double--Entry_(PostgreSQL_Triggers)-6366F1?style=for-the-badge&logo=postgresql&logoColor=white" alt="Ledger Invariant" />
   <img src="https://img.shields.io/badge/Durability-synchronous__commit=on-blue?style=for-the-badge&logo=databricks&logoColor=white" alt="Durability" />
 </div>
@@ -33,8 +35,10 @@ El sistema opera bajo un principio inquebrantable: **el Ledger contable de doble
 > 📑 **Informe de Auditoría Dinámica SB:** [`docs/audits/BANKING_DYNAMIC_PERIOD_AUDIT.md`](docs/audits/BANKING_DYNAMIC_PERIOD_AUDIT.md)  
 > 📑 **Informe Final de Remediación (Fase II):** [`docs/audit/PHASE2_FINAL_REMEDIATION_REPORT.md`](docs/audit/PHASE2_FINAL_REMEDIATION_REPORT.md)  
 > 🗺️ **Mapa de Fuente de Verdad Financiera:** [`docs/PHASE2_FINAL_SOURCE_OF_TRUTH_MAP.md`](docs/PHASE2_FINAL_SOURCE_OF_TRUTH_MAP.md)  
-> 📘 **Manual de Despliegue en Producción:** [`docs/PHASE2_FINAL_PRODUCTION_RUNBOOK.md`](docs/PHASE2_FINAL_PRODUCTION_RUNBOOK.md)  
-> 📂 **Archivo de Auditorías & Revisiones:** [`docs/audit/`](docs/audit/) y [`docs/audits/`](docs/audits/)
+> 📊 **Arquitectura Strategic Budget 2027–2030+:** [`docs/budget/MAGNUS_STRATEGIC_BUDGET_ARCHITECTURE.md`](docs/budget/MAGNUS_STRATEGIC_BUDGET_ARCHITECTURE.md)  
+> ✅ **Certificación Pre-Producción & Integridad:** [`docs/budget/MAGNUS_PREPRODUCTION_VALIDATION_REPORT.md`](docs/budget/MAGNUS_PREPRODUCTION_VALIDATION_REPORT.md) · [`docs/budget/MAGNUS_FINANCIAL_INTEGRITY_REPORT.md`](docs/budget/MAGNUS_FINANCIAL_INTEGRITY_REPORT.md)  
+> 📘 **Manual de Despliegue en Producción:** [`docs/PHASE2_FINAL_PRODUCTION_RUNBOOK.md`](docs/PHASE2_FINAL_PRODUCTION_RUNBOOK.md) · [`docs/budget/MAGNUS_DEPLOYMENT_PLAN.md`](docs/budget/MAGNUS_DEPLOYMENT_PLAN.md)  
+> 📂 **Archivo de Auditorías & Revisiones:** [`docs/audit/`](docs/audit/), [`docs/audits/`](docs/audits/) y [`docs/budget/`](docs/budget/)
 
 ---
 
@@ -46,7 +50,7 @@ MagnusOS2 se ha consolidado a través de etapas de madurez ingenieril sucesivas,
 flowchart LR
     Fase1["ETAPA I: Génesis y Ledger Base (Partida doble inicial, Multi-divisa, UI React)"]
     Fase2["ETAPA II: Endurecimiento y SOT (Ledger Único, Triggers SQL, BigInt centavos, Leases)"]
-    Fase3["ETAPA III (ACTUAL): Convergencia y Radar (Motor MECE 1C, Providence FX, MICM, SB v2 Dinámico)"]
+    Fase3["ETAPA III (ACTUAL): Convergencia, Radar y Presupuesto Estratégico (MECE, SB v2, Strategic Budget 2027+)"]
     Fase4["ETAPA IV: Wealth AI y Predictive (Simulaciones econométricas, Modelos predictivos)"]
 
     Fase1 ==>|"Refactorización Estructural"| Fase2
@@ -67,6 +71,7 @@ flowchart LR
   * **MECE (Fase 1C):** Motor econométrico que coteja la microeconomía del usuario con la inflación real (IPC BCRD 1984–2026), sensibilidad FX y bitácora criptográfica encadenada (Merkle Tree).
   * **Providence FX & Energía:** Monitor inteligente de divisas (USD/EUR) y parser de boletines oficiales de combustibles del MICM con soporte nativo para semanas que cruzan meses.
   * **Análisis Bancario Dinámico (SB v2):** Eliminación total de datos fijos/hardcodes; gobernanza temporal basada en el último corte oficial real con contrato de metadatos estricto (`meta`).
+  * **Presupuesto y Flujo — Strategic Budget Management (2027–2030+):** Evolución de Gestión de Flujo hacia un motor multianual con modelo **MCAM**, 10 Sinking Funds con respaldo auditado, versionado inmutable, enlace no destructivo al Ledger, Forecast, MPI e Inteligencia Económica.
   * **Identidad Magnus Financial Systems:** Rediseño corporativo de la landing pública y reorganización del sidebar contextual en 5 cuadrantes operativos.
 * **Etapa IV — Wealth AI & Modelado Predictivo (Próxima Frontera):** Simulación avanzada de escenarios de liquidez, proyecciones multivariables y toma de decisiones patrimoniales asistida por IA local soberana.
 
@@ -443,8 +448,23 @@ flowchart TD
   * **Radar de Mercados:** Monitoreo en vivo de divisas, energía y contexto macro.
   * **Análisis Bancario:** Acceso directo a las 6 pestañas de estadísticas SB.
   * **Planificación Patrimonial:** Flujo de caja, proyecciones, simulación Monte Carlo y convergencia MECE.
+  * **Presupuesto y Flujo:** Gobernanza presupuestaria multianual (2027–2030+), modelo MCAM, Sinking Funds y control en vivo contra el Ledger.
   * **Laboratorio Financiero:** Simuladores econométricos y mentoría.
   * **Torre de Control:** Panel administrativo, estado de contenedores y salud del sistema.
+
+---
+
+### 5. Presupuesto y Flujo — Strategic Budget & Capital Management (FY 2027–2030+)
+
+Evolución integral de la sección *Gestión de Flujo* hacia una plataforma de planificación estratégica y preservación de capital (`migración 018`, 16 tablas normalizadas en `BIGINT` minor units, aislamiento estricto por `user_id` y `SELECT ... FOR UPDATE` en movimientos de fondos):
+
+* **Motor Multianual (`FiscalYear` Engine):** Administración de ejercicios independientes (`draft`, `approved`, `active`, `closing`, `closed`, `archived`) con apertura provisional, clonado entre años, versionado congelado (`v1..vN`) y rollover de fondos sin duplicación.
+* **MAGNUS Capital Allocation Model (MCAM):** Descompone el flujo en **Ingreso Presupuestado − Gastos Operativos − Aportes a Fondos − Margen Operativo = Capital Libre Proyectado**, diferenciando ahorro económico real, déficit explícito y capital no asignado.
+* **10 Fondos y Reservas Respaldados:** Sinking Funds y Reserva de Emergencia auditados 1:1 contra la liquidez real en `accounts` (con detección explícita de brechas sin respaldo y prevención de doble contabilización de gasto).
+* **Base Preliminar FY 2027 & Vista Previa Idempotente:** Inicializador con modal de vista previa/comparación sin sobrescritura (`Initialize2027PreviewModal.tsx`), 3 borradores alternativos no aprobados (`Original RD$20,500`, `Conservador RD$20,750`, `Estratégico RD$22,900`), 4 escenarios económicos editables (*Favorable/Base/Adverso/Severo*), matriz de 12 meses, y recuperación histórica 2026 de solo lectura desde el Ledger (excluyendo diciembre incompleto de promedios y preservando **Flujo Real (Ledger)** con acceso directo 2026).
+* **10 Subsecciones Contextuales:** `Resumen Ejecutivo`, `Planificación Anual`, `Plan Ingresos`, `Plan Gastos`, `Fondos y Provisiones`, `Asignación de Capital`, `Ejecución Presupuestaria` (incluye `Flujo Real (Ledger)`), `Forecast`, `Calendario Financiero` e `Histórico y Auditoría`.
+
+> 📚 **Documentación del módulo:** Ver [`docs/budget/MAGNUS_STRATEGIC_BUDGET_ARCHITECTURE.md`](docs/budget/MAGNUS_STRATEGIC_BUDGET_ARCHITECTURE.md), [`docs/budget/MAGNUS_PREPRODUCTION_VALIDATION_REPORT.md`](docs/budget/MAGNUS_PREPRODUCTION_VALIDATION_REPORT.md), [`docs/budget/MAGNUS_FINANCIAL_INTEGRITY_REPORT.md`](docs/budget/MAGNUS_FINANCIAL_INTEGRITY_REPORT.md), [`docs/budget/MAGNUS_DEPLOYMENT_PLAN.md`](docs/budget/MAGNUS_DEPLOYMENT_PLAN.md) y [`docs/budget/MAGNUS_BUDGET_CHANGELOG.md`](docs/budget/MAGNUS_BUDGET_CHANGELOG.md).
 
 ---
 
@@ -462,19 +482,22 @@ flowchart TD
 MagnusOS2 cuenta con un arnés de pruebas estricto que **nunca toca la base de datos de producción**:
 
 ```bash
-# 1. Ejecutar la suite completa de pruebas unitarias y de integración (91 pruebas)
+# 1. Ejecutar la suite completa de pruebas backend unitarias y de integración (102 pruebas)
 npm test
 
-# 2. Ejecutar chequeo de tipos estricto con TypeScript
+# 2. Ejecutar suite de pruebas UI React (Jest + esbuild transformer, 6 pruebas)
+npm run test:ui -- --runInBand
+
+# 3. Ejecutar chequeo de tipos estricto con TypeScript
 npx tsc --noEmit
 
-# 3. Compilar frontend de producción con Vite
+# 4. Compilar frontend de producción con Vite
 npm run build
 
-# 4. Validar estado de gobernanza de migraciones relacionales
+# 5. Validar estado de gobernanza de migraciones relacionales (000 a 018)
 docker compose run --rm --no-deps magnus node scripts/migrate.js status
 
-# 5. Ejecutar simulacro completo de respaldo y restauración en sandbox
+# 6. Ejecutar simulacro completo de respaldo y restauración en sandbox
 npm run db:restore:drill
 ```
 
@@ -509,17 +532,19 @@ MagnusOS2/
 │   ├── adapters/                   # Adaptadores de integración y desacoplamiento
 │   │   └── mece/                   # Adaptadores MECE (Ledger, Macro, FX, Energy)
 │   ├── config/database.js          # Configuración de conexiones PostgreSQL / SQLite
-│   ├── controllers/                # Controladores de dominio (finanzas, mece, sb, mercado)
+│   ├── controllers/                # Controladores de dominio (finanzas, budget, mece, sb, mercado)
+│   │   ├── strategicBudgetController.js # API REST de Presupuesto y Flujo (FY 2027-2030+)
 │   │   ├── sbBankingController.js  # Endpoints bancarios con contrato temporal canónico
 │   │   ├── meceController.js       # Controlador del motor de convergencia MECE
 │   │   └── finanzaController.js    # Controlador de transacciones y libro mayor
 │   ├── data/                       # Staging offline e histórico verificado (CPI BCRD, etc.)
 │   ├── jobs/                       # Schedulers inteligentes (SB, FX, Macro, Energía)
 │   ├── middleware/                 # JWT estricto, rate limiting, security headers Helmet
-│   ├── migrations/                 # Migraciones relacionales ordenadas (000_ a 015_)
-│   ├── models/                     # Modelos Sequelize 6 (Ledger, Cuentas, Mercados, Jobs)
-│   ├── routes/                     # Rutas modulares REST (finanza, auth, mece, sb, energy)
-│   ├── services/                   # SOT Financiero, Observabilidad, Gobernanza y Reconciliador
+│   ├── migrations/                 # Migraciones relacionales ordenadas (000_ a 018_)
+│   ├── models/                     # Modelos Sequelize 6 (Ledger, Cuentas, Budget, Mercados, Jobs)
+│   ├── routes/                     # Rutas modulares REST (finanza, budget, auth, mece, sb, energy)
+│   ├── services/                   # SOT Financiero, Presupuesto Estratégico, Gobernanza y Reconciliador
+│   │   ├── budget/                 # Motor MCAM, Presets 2027, Sinking Funds, Forecast & MPI
 │   │   ├── ledgerReadService.js    # Lógica oficial de consulta del libro mayor
 │   │   ├── ledgerAnalyticsService.js # Agregación contable y métricas sin mezcla de divisas
 │   │   ├── mece/                   # Motores MECE (realIncome, exposure, temporal, auditLog)
@@ -536,6 +561,7 @@ MagnusOS2/
 │   │   │   │   │   ├── BankingSection.tsx     # Sección principal con badge de corte dinámico
 │   │   │   │   │   ├── BankingContextCard.tsx # Tarjetas de contexto sin fallbacks fijos
 │   │   │   │   │   └── tabs/                  # 6 Pestañas sincronizadas (Resumen, Rendimientos...)
+│   │   │   │   ├── budget/                    # 10 Subsecciones de Presupuesto y Flujo (MCAM, Fondos, MPI...)
 │   │   │   │   ├── ConvergenceTab.tsx         # Pestaña del motor MECE
 │   │   │   │   └── macro/                     # Macro RD y visualización de indicadores
 │   │   │   ├── pages/              # Páginas principales (Ledger, Cuentas, Banca, Mercados)
@@ -546,7 +572,9 @@ MagnusOS2/
 │   │   ├── magnus/                 # Sabiduría, Pensum, Lab IA y Centro de Comando
 │   │   └── server-admin/           # Torre de Control Soberana (HUD, Hardware, Logs)
 │   └── shared/                     # Componentes y contextos compartidos
-├── tests/                          # Suite de pruebas automatizadas (91 tests passing)
+├── tests/                          # Suite de pruebas automatizadas (102 backend + 6 UI)
+│   ├── strategicBudget.test.js     # 25+ criterios de aceptación Presupuesto Estratégico FY 2027
+│   ├── integration/postgresStrategicBudgetCertification.test.js # Certificación PG16 + concurrencia
 │   ├── sbDynamicPeriod.test.js     # Pruebas de contrato dinámico y no-hardcodes SB
 │   ├── sbMetrics.test.js           # Pruebas de frescura y cálculo de métricas SB
 │   ├── meceExpressSecurityE2E.test.js # Pruebas E2E de seguridad MECE
@@ -556,10 +584,12 @@ MagnusOS2/
 │   ├── cutover-daily-transactions.js # Migrador idempotente de transacciones legacy
 │   ├── reconcile-ledger.js         # Auditor de integridad de saldos en tiempo real
 │   ├── migrate.js                  # CLI de migraciones y baselines
+│   ├── rollback-budget-018.js      # Rollback seguro con exportación JSON + SHA-256 de migración 018
 │   └── restore-drill.js            # Simulacro de restauración de backups en sandbox
 ├── docs/                           # Documentación de ingeniería, guías y gobernanza
 │   ├── DOCS.md                     # Documentación técnica integral histórica
 │   ├── GUIA_COMANDOS.md            # Guía operativa de comandos y túneles seguros
+│   ├── budget/                     # Arquitectura, validación, integridad, plan de despliegue y changelog FY 2027+
 │   ├── audits/                     # Auditorías técnicas dinámicas (SB v2, etc.)
 │   │   └── BANKING_DYNAMIC_PERIOD_AUDIT.md # Auditoría de períodos dinámicos SB v2
 │   ├── audit/                      # Informes de auditoría y certificación (Fase II, Stress Test)

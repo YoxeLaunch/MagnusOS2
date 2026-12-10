@@ -46,3 +46,15 @@ All notable architectural and functional changes to the **Presupuesto y Flujo �
   - Verified `SchemaDriftService.audit().isSynced === true` and Providence host benchmarks (`GET /overview` p50 `285.53 ms`, 16 tables `880 KB`, Node RSS `92.4 MiB`).
 - **Certification Deliverables:**
   - Added `MAGNUS_PREPRODUCTION_VALIDATION_REPORT.md` (Verdict: **CONDITIONAL GO**), `MAGNUS_FINANCIAL_INTEGRITY_REPORT.md`, and `MAGNUS_DEPLOYMENT_PLAN.md`.
+
+### Phase VII & FY 2027 Preliminary Financial Baseline (`9c6285e`, `0b09e68`, `572b562`, `25274e0`, `e59e0a9`)
+- **Controlled Production Integration (`9c6285e`):**
+  - Preserved local `docker-compose.yml` & MICM energy parser fixes (`3d69cdd`) and merged `feat/strategic-budget-2027` (`--no-ff`).
+  - Executed `018_strategic_budget_schema.sql` cleanly in production PostgreSQL 16 (`SchemaDriftService.audit().isSynced === true`), preserving exact Ledger parity (`489` transactions / `978` balanced lines).
+- **FY 2027 Preliminary Financial Baseline & Economic Intelligence (`0b09e68`, `1ded557`, `25274e0`):**
+  - Added read-only **2026 Historical Baseline** (`GET /api/finanza/budget/historical-baseline?year=2026`), strictly scoped by `user_id`, keeping 2026 open and excluding incomplete December from complete-month averages/medians while keeping December visible.
+  - Added **Preview & Diff Modal** (`GET /api/finanza/budget/fiscal-years/preview-2027`, `Initialize2027PreviewModal.tsx`) so users inspect drafts, incomes, 10 funds, 4 scenarios, and pending items before confirming; idempotent re-runs never overwrite user edits.
+  - Expanded 2027 preliminary baseline to **10 standardized expense items** across all 3 drafts (`Original RD$20,500`, `Conservador RD$20,750`, `Estratégico RD$22,900`), **5 income items** (including `Bonificaciones extraordinarias` pending) + editable target labor income (`RD$32,000/mes`), **10 funds** (`RD$0.00` initial/actual, provisional opening badge), **4 editable economic scenarios** (*Favorable/Base/Adverso/Severo*), and technical parameters (`Toyota Corolla 2019` `31.1 MPG` / `1,000 km`, `US$92.12` subscriptions + `RD$1,000` telephony, `4.34%` provisional 2026 MPI).
+  - Fixed PostgreSQL 16 `enum_ledger_transactions_status` (`pending`/`cleared`/`reconciled`), added 1-click **Histórico 2026** quick toggle in `Flujo Real (Ledger)`, and styled `.custom-scrollbar` + grouped tab bar (`CashFlow.tsx` / `src/index.css`).
+- **Repository Documentation Organization:**
+  - Consolidated all Strategic Budget architecture, validation, integrity, deployment, and changelog docs under [`docs/budget/`](./) and updated root [`README.md`](../../README.md).

@@ -13,7 +13,7 @@
 La arquitectura, el esquema PostgreSQL 16 (migración `018`), la integridad financiera, la seguridad multi-usuario, el bloqueo concurrente (`SELECT ... FOR UPDATE`), la reversión con preservación de datos y todas las pruebas automatizadas backend/frontend (**101/101** backend + **5/5** certificación PG16 + **6/6** Jest UI + **0 errores** TypeScript + build de producción limpio) superaron el 100% de los criterios de certificación con **cero regresiones contables**.
 
 Se emite **CONDITIONAL GO** (en lugar de `GO` incondicional) por **2 condiciones previas ligeras y verificables** antes del corte a producción:
-1. **Resguardo de los 3 cambios locales pendientes en `main`:** Confirmar en un commit previo (o resguardar limpiamente) las modificaciones locales no relacionadas en `docker-compose.yml`, `server/services/energy/energyService.js` y `server/services/energy/micmFuelProvider.js` y ejecutar el respaldo `pg_dump` verificable con SHA-256 documentado en [`MAGNUS_DEPLOYMENT_PLAN.md`](file:///home/osvaldo/auditorias/MAGNUS_STRATEGIC_BUDGET_2027/worktree-strategic-budget/MAGNUS_DEPLOYMENT_PLAN.md).
+1. **Resguardo de los 3 cambios locales pendientes en `main`:** Confirmar en un commit previo (o resguardar limpiamente) las modificaciones locales no relacionadas en `docker-compose.yml`, `server/services/energy/energyService.js` y `server/services/energy/micmFuelProvider.js` y ejecutar el respaldo `pg_dump` verificable con SHA-256 documentado en [`MAGNUS_DEPLOYMENT_PLAN.md`](./MAGNUS_DEPLOYMENT_PLAN.md).
 2. **Inspección visual en navegador real (Modo Oscuro, Modo Claro y Móvil):** El host Providence no disponía de Google Chrome con DevTools activo (`/home/osvaldo/.config/google-chrome/DevToolsActivePort` ausente — `ENOENT`), por lo que no fue posible capturar capturas de pantalla en píxeles desde el servidor. Aunque el renderizado DOM de las 10 subsecciones y el emparejamiento de clases `dark:`/responsivas fueron validados en Jest y auditoría estática, se recomienda una revisión visual de 2 minutos en navegador de escritorio y móvil durante la ventana de humo post-despliegue o mediante port-forward SSH.
 
 ---
@@ -143,7 +143,7 @@ Mediciones reales tomadas directamente sobre el hardware de Providence (`7,349 M
 ---
 
 ## 7. Referencias Cruzadas de Entregables Fase VI
-- Integridad financiera BEFORE vs. AFTER: [`MAGNUS_FINANCIAL_INTEGRITY_REPORT.md`](file:///home/osvaldo/auditorias/MAGNUS_STRATEGIC_BUDGET_2027/worktree-strategic-budget/MAGNUS_FINANCIAL_INTEGRITY_REPORT.md)
-- Plan de despliegue y rollback: [`MAGNUS_DEPLOYMENT_PLAN.md`](file:///home/osvaldo/auditorias/MAGNUS_STRATEGIC_BUDGET_2027/worktree-strategic-budget/MAGNUS_DEPLOYMENT_PLAN.md)
-- Arquitectura actualizada: [`MAGNUS_STRATEGIC_BUDGET_ARCHITECTURE.md`](file:///home/osvaldo/auditorias/MAGNUS_STRATEGIC_BUDGET_2027/worktree-strategic-budget/MAGNUS_STRATEGIC_BUDGET_ARCHITECTURE.md)
-- Registro de cambios: [`MAGNUS_BUDGET_CHANGELOG.md`](file:///home/osvaldo/auditorias/MAGNUS_STRATEGIC_BUDGET_2027/worktree-strategic-budget/MAGNUS_BUDGET_CHANGELOG.md)
+- Integridad financiera BEFORE vs. AFTER: [`MAGNUS_FINANCIAL_INTEGRITY_REPORT.md`](./MAGNUS_FINANCIAL_INTEGRITY_REPORT.md)
+- Plan de despliegue y rollback: [`MAGNUS_DEPLOYMENT_PLAN.md`](./MAGNUS_DEPLOYMENT_PLAN.md)
+- Arquitectura actualizada: [`MAGNUS_STRATEGIC_BUDGET_ARCHITECTURE.md`](./MAGNUS_STRATEGIC_BUDGET_ARCHITECTURE.md)
+- Registro de cambios: [`MAGNUS_BUDGET_CHANGELOG.md`](./MAGNUS_BUDGET_CHANGELOG.md)
